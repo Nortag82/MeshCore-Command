@@ -7,7 +7,19 @@ using System.Text.RegularExpressions;
 
 namespace MeshCore.Windows.Core;
 
-public sealed record Js8LinkSettings(int Port = 2442, string PublicGroup = "@ALLCALL", string Relay = "", Js8StationSettings? Station = null)
+public sealed record Js8BroadcastSchedule(string Text, int Minutes = 15)
+{
+    public Js8BroadcastSchedule Validate(string publicGroup)
+    {
+        if (Minutes is < 1 or > 360) throw new ArgumentException("Choose a repeat interval of 1 to 360 minutes.");
+        string normalized = Text?.Trim().ToUpperInvariant() ?? "";
+        _ = Js8CallClient.Compose(publicGroup, normalized, publicMessage: true);
+        return this with { Text = normalized };
+    }
+}
+
+public sealed record Js8LinkSettings(int Port = 2442, string PublicGroup = "@ALLCALL", string Relay = "", Js8StationSettings? Station = null,
+    Js8BroadcastSchedule? BroadcastSchedule = null)
 {
     public Js8LinkSettings Validate()
     {
@@ -16,7 +28,7 @@ public sealed record Js8LinkSettings(int Port = 2442, string PublicGroup = "@ALL
             group is "@HB" or "@APRSIS")
             throw new ArgumentException("Enter the JS8Call TCP port and an open JS8Call group such as @ALLCALL.");
         return this with { PublicGroup = group, Relay = string.IsNullOrWhiteSpace(Relay) ? "" : HfStation.Call(Relay),
-            Station = Station?.Validate() };
+            Station = Station?.Validate(), BroadcastSchedule = BroadcastSchedule?.Validate(group) };
     }
 }
 
@@ -70,10 +82,12 @@ public sealed class Js8CallClient : IDisposable
         _writer = new StreamWriter(stream, new UTF8Encoding(false), leaveOpen: true) { NewLine = "\n" };
     }
 
-    public async Task RequestAsync(string type, string value, CancellationToken stop, int? dialHz = null)
+    public long ReserveRequestId() => Interlocked.Increment(ref _requestId);
+
+    public async Task RequestAsync(string type, string value, CancellationToken stop, int? dialHz = null, long? requestId = null)
     {
         var writer = _writer ?? throw new InvalidOperationException("Connect to JS8Call first.");
-        long id = Interlocked.Increment(ref _requestId);
+        long id = requestId ?? ReserveRequestId();
         object parameters = dialHz is { } dial ? new { _ID = id, DIAL = dial } : new { _ID = id };
         string line = JsonSerializer.Serialize(new { type, value, @params = parameters });
         await _write.WaitAsync(stop);

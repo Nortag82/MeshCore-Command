@@ -15,6 +15,7 @@ The official engine can also be installed from the [JS8Call downloads page](http
 
 - **Inbox** shows directed messages and imports incoming messages from the local JS8Call inbox. To send, enter a callsign and message, press **Enter** or select **Send direct…**, and confirm.
 - **Contacts** lists stations JS8Call hears and shows their last-heard times, available signal reports and reported Maidenhead locators. Select **Map** to see the centres of those grid squares on the offline map already selected in Command. Select a callsign and choose **Message station** to address it.
+- Tick **Command contact** on a heard callsign you know uses MeshCore Command. HFLink saves the choice with the callsign. Current messages still use standard JS8, including messages to Command contacts.
 - **Submitted to JS8Call** means HFLink handed the message to the modem. Use JS8Call to see transmit progress.
 - **Delete message…** removes the selected entry from local HFLink history after confirmation. Manage the standalone JS8Call inbox in JS8Call.
 - **Earlier HFLink history** shows messages saved by previous Mercury-based builds.
@@ -22,6 +23,10 @@ The official engine can also be installed from the [JS8Call downloads page](http
 ## Public
 
 Select **Broadcast** at the top of HFLink to open **Public** and start a broadcast draft. Type the message, select **Broadcast…** or press **Enter**, and confirm. JS8Call sends your callsign and text addressed to the group shown beside the composer. The default is `@ALLCALL`. You can set a shared group in **HFLink → Settings**. An ordinary broadcast does not request an acknowledgement.
+
+To repeat a broadcast, set **Repeat broadcast text** and **Repeat interval (minutes)** in **HFLink → Settings**, then choose **Start repeat…** on **Public** and confirm the group, text and dial. The first send is after one interval. HFLink skips an interval if the modem is busy or its transmit queue cannot be checked. Use **Stop repeat** to end the schedule, or **Stop TX** to stop the schedule and request a transmit halt. Repeat settings are saved. Starting Command never arms them automatically. Stop the schedule before tuning the radio manually.
+
+If the native decoder is available, open **HF Lab** in HFLink to decode a WAV or to start a separate receive-only decode using the HFLink audio input. [Native decoder details](../MeshCore%20Windows/Js8Native/README.md)
 
 **Band activity** shows recent decoded traffic with time, frequency, audio offset and SNR. It includes heartbeats and conversations between other stations. Use **Public** for broadcasts and **Inbox** for messages addressed to you.
 

@@ -26,6 +26,7 @@ public sealed class HfLink
     internal const string ContactFormatPrefix = "contact-format:";
     internal const string Js8SettingsKey = "js8call-settings";
     internal const string Js8DraftsKey = "js8call-drafts";
+    internal const string Js8CommandContactsKey = "js8-command-contacts";
     private const string HeardStationsSeeded = "heard-stations-seeded";
     private readonly string _connection;
     private readonly object _gate = new();
@@ -116,6 +117,32 @@ public sealed class HfLink
         }
     }
 
+    public IReadOnlySet<string> Js8CommandContacts()
+    {
+        lock (_gate)
+        {
+            using var db = Open();
+            return ReadCommandContacts(db);
+        }
+    }
+
+    public void SetJs8CommandContact(string callsign, bool enabled)
+    {
+        callsign = HfStation.Call(callsign);
+        lock (_gate)
+        {
+            using var db = Open();
+            using var transaction = db.BeginTransaction();
+            var contacts = ReadCommandContacts(db, transaction);
+            if (enabled ? contacts.Add(callsign) : contacts.Remove(callsign))
+                Write(db, "settings", Js8CommandContactsKey, contacts.Order(StringComparer.Ordinal).ToArray(), transaction);
+            transaction.Commit();
+        }
+    }
+
+    private static HashSet<string> ReadCommandContacts(SqliteConnection db, SqliteTransaction? transaction = null) =>
+        new(Read<string[]>(db, "settings", Js8CommandContactsKey, transaction) ?? [], StringComparer.Ordinal);
+
     public bool SaveJs8BandDecode(Js8BandDecode decode)
     {
         lock (_gate)
@@ -183,7 +210,7 @@ public sealed class HfLink
         }
     }
 
-    public async Task SubmitJs8Async(string from, string destination, string text, HfMessageFormat format, Func<Task> send)
+    public async Task SubmitJs8Async(string from, string destination, string text, HfMessageFormat format, Func<Task> send, bool scheduled = false)
     {
         var now = DateTimeOffset.UtcNow;
         var message = new HfMessage(Guid.NewGuid(), from, destination, text, Operator, from, now, now,
@@ -191,7 +218,7 @@ public sealed class HfLink
         lock (_gate)
         {
             using var db = Open();
-            SaveMessage(db, message, Operator, "JS8Call send approved");
+            SaveMessage(db, message, Operator, scheduled ? "Scheduled JS8Call broadcast" : "JS8Call send approved");
         }
         try
         {
@@ -668,9 +695,10 @@ public sealed class HfLink
         Execute(db, $"INSERT INTO {table}(id,value) VALUES($id,$value) ON CONFLICT(id) DO UPDATE SET value=excluded.value",
             id, JsonSerializer.Serialize(value), transaction);
 
-    private static T? Read<T>(SqliteConnection db, string table, string id)
+    private static T? Read<T>(SqliteConnection db, string table, string id, SqliteTransaction? transaction = null)
     {
         using var command = db.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = $"SELECT value FROM {table} WHERE id=$id";
         command.Parameters.AddWithValue("$id", id);
         return command.ExecuteScalar() is string json ? JsonSerializer.Deserialize<T>(json) : default;

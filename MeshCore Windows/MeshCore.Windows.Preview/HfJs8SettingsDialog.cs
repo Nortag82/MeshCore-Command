@@ -46,12 +46,15 @@ internal sealed class HfJs8SettingsDialog : Form
         var group = new TextBox { Text = settings.PublicGroup, MaxLength = 9 };
         var relay = new TextBox { Text = settings.Relay, MaxLength = 15 };
         var auto = new CheckBox { Text = "Allow JS8Call to transmit automatic replies", AutoSize = true, Checked = station?.AutoReply ?? false };
+        var repeatText = new TextBox { Text = settings.BroadcastSchedule?.Text ?? "", MaxLength = 180 };
+        var repeatMinutes = new NumericUpDown { Minimum = 1, Maximum = 360, Value = settings.BroadcastSchedule?.Minutes ?? 15 };
         foreach (var (caption, control) in new (string, Control)[]
         {
             ("Station callsign", call), ("Maidenhead locator", grid), ("Radio audio input", input), ("Radio audio output", output),
             ("PTT method", ptt), ("PTT COM port", serial), ("FT-450 CAT COM port", cat), ("CAT baud rate", baud),
             ("Dial frequency (MHz)", dial), ("PTT delay (seconds)", delay), ("JS8 speed", speed),
-            ("Transmit audio offset (Hz)", offset), ("Public group", group), ("Inbox relay callsign", relay), ("Automatic replies", auto)
+            ("Transmit audio offset (Hz)", offset), ("Public group", group), ("Inbox relay callsign", relay), ("Automatic replies", auto),
+            ("Repeat broadcast text", repeatText), ("Repeat interval (minutes)", repeatMinutes)
         })
         {
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -60,7 +63,7 @@ internal sealed class HfJs8SettingsDialog : Form
             control.AccessibleName = caption;
             layout.Controls.Add(control);
         }
-        var note = new Label { Text = "Leave CAT port blank for manual tuning. Set USB mode on the radio.", AutoSize = true, Margin = new Padding(3, 8, 3, 4) };
+        var note = new Label { Text = "Leave CAT port blank for manual tuning. Set USB mode on the radio.\nStart or stop repeating broadcasts from the Public tab.", AutoSize = true, Margin = new Padding(3, 8, 3, 4) };
         layout.Controls.Add(note);
         layout.SetColumnSpan(note, 2);
         var save = new HfLinkTheme.ActionButton { Text = "Save and start modem", AutoSize = true };
@@ -77,6 +80,7 @@ internal sealed class HfJs8SettingsDialog : Form
             try
             {
                 Settings = (settings with { PublicGroup = group.Text, Relay = relay.Text,
+                    BroadcastSchedule = string.IsNullOrWhiteSpace(repeatText.Text) ? null : new(repeatText.Text, (int)repeatMinutes.Value),
                     Station = new(call.Text, grid.Text, (input.SelectedItem as Device)?.Id ?? "", (output.SelectedItem as Device)?.Id ?? "",
                         ptt.SelectedItem as string ?? "", serial.Text, delay.Value, ((Speed)speed.SelectedItem!).Value, (int)offset.Value, auto.Checked,
                         (int)(dial.Value * 1_000_000), cat.Text, (int)baud.SelectedItem!) }).Validate();

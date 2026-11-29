@@ -1113,10 +1113,17 @@ internal sealed class PreviewWindow : Form
 
     private static bool CheckJs8HfLink(HfJs8View view)
     {
-        if ((Js8PhyLab.Executable() is not null) != (view.Controls.Find("hfLinkPhyLab", true).SingleOrDefault() is Button) ||
+        bool nativeDecoder = Js8PhyLab.Executable() is not null;
+        string[] expectedTabs = nativeDecoder
+            ? ["Inbox", "Public", "Band activity", "Contacts", "Earlier HFLink history", "HF Lab"]
+            : ["Inbox", "Public", "Band activity", "Contacts", "Earlier HFLink history"];
+        if (nativeDecoder != (view.Controls.Find("hfLinkNativeReceiver", true).SingleOrDefault() is Js8PhyLab) ||
+            view.Controls.Find("hfLinkCommandContact", true).SingleOrDefault() is not CheckBox commandContact ||
+            view.Controls.Find("hfLinkRepeatBroadcast", true).SingleOrDefault() is not Button repeatBroadcast ||
+            repeatBroadcast.Enabled ||
             view.Controls.Find("hfLinkJs8Settings", true).SingleOrDefault() is not Button ||
             view.Controls.Find("hfLinkJs8Tabs", true).SingleOrDefault() is not TabControl tabs ||
-            !tabs.TabPages.Cast<TabPage>().Select(tab => tab.Text).SequenceEqual(["Inbox", "Public", "Band activity", "Contacts", "Earlier HFLink history"]) ||
+            !tabs.TabPages.Cast<TabPage>().Select(tab => tab.Text).SequenceEqual(expectedTabs) ||
             view.Controls.Find("hfLinkOpenBroadcast", true).SingleOrDefault() is not Button openBroadcast ||
             view.Controls.Find("hfLinkSendBroadcast", true).SingleOrDefault() is not Button sendBroadcast ||
             view.Controls.Find("hfLinkDirectDraft", true).SingleOrDefault() is not TextBox direct ||
@@ -1137,8 +1144,10 @@ internal sealed class PreviewWindow : Form
         view.HandleApiMessage(new("RX.DIRECTED", "G1XYZ MSG HEARD ON BAND ♢", heard.RootElement));
         tabs.SelectedIndex = 2;
         bool hearsBand = band.Rows.Count == 2 && (string?)band.Rows[0].Cells[4].Value == "M0ABC: G1XYZ MSG HEARD ON BAND ♢";
+        tabs.SelectedIndex = 3;
+        bool heardContact = commandContact.Visible && commandContact.Enabled && !commandContact.Checked;
         tabs.SelectedIndex = 0;
-        return separate && hearsBand && !broadcast.Visible && direct.Visible && direct.Text == "DIRECT DRAFT";
+        return separate && hearsBand && heardContact && !broadcast.Visible && direct.Visible && direct.Text == "DIRECT DRAFT";
     }
 
     private async Task ReturnToRadioAsync()

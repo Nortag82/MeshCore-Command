@@ -26,7 +26,7 @@ Live capture uses Windows shared audio, converts it to mono at 12 kHz, and waits
 
 Stage the pinned runtime into a new directory with `Stage-Runtime.ps1 -Worker <exe> -Output <directory>`. Set `MCC_JS8_RUNTIME_DIR` to that directory before running `Build-Native-Installer.ps1`. The installed worker has its own DLLs and is discovered automatically by **HFLink → HF Lab**. Build and publish the [corresponding sources](THIRD-PARTY.md) with `Build-SourceBundle.ps1` alongside the installer. The source manifest fixes the toolchain library versions for this preview. Clear `MCC_JS8_RUNTIME_DIR` when building a stable installer without the worker.
 
-Use **HF Lab → Start receive** and select the radio's Windows audio input. No JS8Call desktop install is needed for that path. For operators who need the existing transmit features, **Legacy JS8…** switches to the separately configured legacy modem. Opening HF Lab again stops the legacy modem before starting native receive.
+Use the **HFLink → HF Lab** tab for WAV decoding or select the Windows radio audio input and choose **Start receive**. The native receiver opens a shared capture stream and does not control PTT or CAT. HFLink continues to use its managed JS8Call backend for standard messaging. **Contacts → Command contact** records which callsigns you know use Command. All outgoing messages still use standard JS8 until the enhanced transport is implemented and verified.
 
 ## Local IPC
 

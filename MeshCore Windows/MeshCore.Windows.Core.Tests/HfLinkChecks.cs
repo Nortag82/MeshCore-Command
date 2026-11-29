@@ -101,6 +101,8 @@ internal static class HfLinkChecks
         await source.ReceiveAsync(false, (_, _) => Task.FromResult(false), default);
         var outgoing = source.Queue("G1XYZ", "Outgoing example", HfMessageFormat.MercuryChat);
         source.MarkFirewallSetupOffered();
+        source.SaveJs8Settings(new(BroadcastSchedule: new("HF TEST", 15)));
+        source.SetJs8CommandContact("G1XYZ", enabled: true);
         string bundled = Path.Combine(root, "mercury", "mercury.ini");
         Directory.CreateDirectory(Path.GetDirectoryName(bundled)!);
         const string config = "[ptt]\r\nmethod = serial\r\ndevice = COM5\r\n";
@@ -122,6 +124,9 @@ internal static class HfLinkChecks
         Check(File.ReadAllText(Path.Combine(destination, "mercury", "mercury.ini")) == config &&
             restored.MercuryConfigPath() == Path.Combine(destination, "mercury", "external-mercury.ini") &&
             File.ReadAllText(restored.MercuryConfigPath()!) == File.ReadAllText(external), "Portable backup restores both Mercury configurations");
+        Check(restored.Js8CommandContacts().SetEquals(["G1XYZ"]) &&
+            restored.Js8Settings().BroadcastSchedule == new Js8BroadcastSchedule("HF TEST", 15),
+            "Portable backup restores the Command contact and repeat broadcast settings");
         Check(restored.HeardStations(true).Select(contact => contact.Callsign).Order().SequenceEqual(["G1XYZ", "G2XYZ"]),
             "Portable backup restores heard stations even after their messages were deleted");
         await restored.ReceiveAsync(false, (_, _) => throw new InvalidOperationException("A restored deletion was not preserved."), default);

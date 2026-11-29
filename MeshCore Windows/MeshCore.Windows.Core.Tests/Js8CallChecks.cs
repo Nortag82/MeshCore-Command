@@ -29,6 +29,15 @@ internal static class Js8CallChecks
         await client.RequestAsync("RIG.SET_FREQ", "", stop, dialHz: 7_078_000);
         using (var dial = JsonDocument.Parse((await input.ReadLineAsync(stop))!))
             Check(dial.RootElement.GetProperty("params").GetProperty("DIAL").GetInt32() == 7_078_000, "CAT dial change sends hertz");
+        long queueProbe = client.ReserveRequestId();
+        await client.RequestAsync("TX.GET_QUEUE_DEPTH", "", stop, requestId: queueProbe);
+        using (var query = JsonDocument.Parse((await input.ReadLineAsync(stop))!))
+            Check(query.RootElement.GetProperty("type").GetString() == "TX.GET_QUEUE_DEPTH" &&
+                query.RootElement.GetProperty("params").GetProperty("_ID").GetInt64() == queueProbe, "Scheduled broadcast queue probe is correlated");
+        await output.WriteLineAsync($"{{\"type\":\"TX.QUEUE_DEPTH\",\"value\":\"\",\"params\":{{\"_ID\":{queueProbe},\"DEPTH\":0}}}}");
+        var queueReply = await client.ReadAsync(stop);
+        Check(queueReply.Type == "TX.QUEUE_DEPTH" && queueReply.Params.GetProperty("_ID").GetInt64() == queueProbe &&
+            Js8CallClient.Number(queueReply.Params, "DEPTH") == 0, "Modem reports an idle transmit queue");
         Check(Maidenhead.Center(" io91 ") == (51.5, -1) && Maidenhead.Center("ZZ99") is null,
             "Maidenhead map pins use the centre of a valid grid");
 
@@ -53,11 +62,22 @@ internal static class Js8CallChecks
         Check(Js8CallClient.DecodeReceived(relayFrame.RootElement, "") is { Text: "MSG ID 12 +1", Command: "YES" },
             "Stock relay response exposes its message ID");
 
-        string database = Path.Combine(Path.GetTempPath(), $"mcc-js8-{Guid.NewGuid():N}.sqlite3");
+        try
+        {
+            _ = new Js8LinkSettings(BroadcastSchedule: new("HELLO", 0)).Validate();
+            throw new InvalidOperationException("An invalid repeat interval was accepted.");
+        }
+        catch (ArgumentException) { }
+        var directory = Directory.CreateTempSubdirectory("mcc-js8-check-");
+        string database = Path.Combine(directory.FullName, "hflink-native.sqlite3");
         try
         {
             var link = new HfLink(database);
-            link.SaveJs8Settings(new Js8LinkSettings(PublicGroup: "@GROUP/1", Relay: "G2XYZ"));
+            Check(link.Js8Settings().BroadcastSchedule is null && link.Js8CommandContacts().Count == 0, "Existing profiles default to standard JS8 with repeating off");
+            link.SaveJs8Settings(new Js8LinkSettings(PublicGroup: "@GROUP/1", Relay: "G2XYZ", BroadcastSchedule: new(" on air ", 15)));
+            link.SetJs8CommandContact("g1xyz", enabled: true);
+            link.SetJs8CommandContact("g2xyz", enabled: true);
+            link.SetJs8CommandContact("G2XYZ", enabled: false);
             link.HearJs8Stations([new(incoming.From, incoming.Time, HfMessageFormat.Js8Direct, false, "IO91")]);
             link.HearJs8Stations([new(incoming.From, incoming.Time.AddMinutes(1), HfMessageFormat.Js8Direct, false)]);
             link.SaveJs8Drafts(new("G1XYZ", "DRAFT DIRECT", "DRAFT PUBLIC"));
@@ -67,12 +87,19 @@ internal static class Js8CallChecks
                 link.RecordJs8Received(incoming, HfMessageFormat.Js8Direct) is null, "Repeat receives and inbox refreshes deduplicate");
             await link.SubmitJs8Async("M0ABC", "G1XYZ", "HELLO", HfMessageFormat.Js8Direct, () => Task.CompletedTask);
             var reopened = new HfLink(database);
+            Check(reopened.Js8CommandContacts().SetEquals(["G1XYZ"]) &&
+                reopened.Js8Settings().BroadcastSchedule == new Js8BroadcastSchedule("ON AIR", 15),
+                "Command contact flags and repeat settings persist");
             Check(reopened.Js8Settings().Relay == "G2XYZ" && reopened.HeardStations(false).Single() is { Callsign: "G1XYZ", Grid: "IO91" } &&
                 reopened.LoadJs8BandActivity(250).Single() == band && reopened.LoadJs8Drafts().Broadcast == "DRAFT PUBLIC" &&
                 reopened.Messages().Any(message => message is { Status: HfStatus.Submitted, Delivered: null }),
                 "JS8 history, contact grids, settings and drafts persist and submission never claims delivery");
         }
-        finally { File.Delete(database); }
+        finally
+        {
+            foreach (string file in Directory.EnumerateFiles(directory.FullName)) File.Delete(file);
+            directory.Delete();
+        }
         Console.WriteLine("JS8Call TCP, standard message commands and HFLink storage checks passed.");
     }
 
