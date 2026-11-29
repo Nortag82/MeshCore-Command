@@ -87,6 +87,9 @@ internal static class Js8CallChecks
                 link.RecordJs8Received(incoming, HfMessageFormat.Js8Direct) is null, "Repeat receives and inbox refreshes deduplicate");
             await link.SubmitJs8Async("M0ABC", "G1XYZ", "HELLO", HfMessageFormat.Js8Direct, () => Task.CompletedTask);
             var reopened = new HfLink(database);
+            Check(reopened.Messages(1, [HfMessageFormat.Js8Direct]).Single().Status == HfStatus.Submitted &&
+                reopened.Messages(-1, [HfMessageFormat.Js8Public]).Count == 0,
+                "HFLink message tabs filter by format and preserve newest-first ordering");
             Check(reopened.Js8CommandContacts().SetEquals(["G1XYZ"]) &&
                 reopened.Js8Settings().BroadcastSchedule == new Js8BroadcastSchedule("ON AIR", 15),
                 "Command contact flags and repeat settings persist");

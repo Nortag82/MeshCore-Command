@@ -426,6 +426,29 @@ public sealed class HfLink
         }
     }
 
+    public IReadOnlyList<HfMessage> Messages(int limit, IReadOnlyList<HfMessageFormat> formats)
+    {
+        if (formats.Count == 0) return [];
+        lock (_gate)
+        {
+            using var db = Open();
+            using var query = db.CreateCommand();
+            var parameters = new string[formats.Count];
+            for (int index = 0; index < formats.Count; index++)
+            {
+                parameters[index] = $"$format{index}";
+                query.Parameters.AddWithValue(parameters[index], (int)formats[index]);
+            }
+            query.CommandText = $"SELECT value FROM messages WHERE COALESCE(json_extract(value, '$.Format'), $legacy) IN ({string.Join(", ", parameters)}) ORDER BY rowid DESC LIMIT $limit";
+            query.Parameters.AddWithValue("$legacy", (int)HfMessageFormat.HfLink);
+            query.Parameters.AddWithValue("$limit", limit);
+            using var reader = query.ExecuteReader();
+            var messages = new List<HfMessage>();
+            while (reader.Read()) messages.Add(JsonSerializer.Deserialize<HfMessage>(reader.GetString(0))!);
+            return messages;
+        }
+    }
+
     public IReadOnlyList<HfAudit> Audit()
     {
         lock (_gate)

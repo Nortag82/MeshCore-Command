@@ -676,7 +676,7 @@ internal sealed class PreviewWindow : Form
                                     {
                                         await _web.CoreWebView2.ExecuteScriptAsync(openHfLink);
                                         for (int attempt = 0; attempt < 50 && !view.Visible; attempt++) await Task.Delay(100);
-                                        if (_hfLinkView != view || !view.Visible || !CheckJs8HfLink(view))
+                                        if (_hfLinkView != view || !view.Visible || !await CheckJs8HfLinkAsync(view))
                                             Environment.ExitCode = 1;
                                         await ReturnToRadioAsync();
                                     }
@@ -1047,8 +1047,9 @@ internal sealed class PreviewWindow : Form
                 fixture.SaveStation(new HfStation("M0ABC"));
                 fixture.Queue("G1XYZ", "Example message from the local operator");
             }
-            _hfLinkView = new HfJs8View(directory, _experimentalRadio && !_smokeTest, ReturnToRadioAsync, NotifyHfLinkMessage,
-                ShowHfContactsMapAsync);
+            var map = _server is not null && _web.CoreWebView2 is { } core
+                ? new HfContactsMap(new Uri(_server.HfContactsMapUrl), core.Environment) : null;
+            _hfLinkView = new HfJs8View(directory, _experimentalRadio && !_smokeTest, ReturnToRadioAsync, NotifyHfLinkMessage, map);
             _content.Controls.Add(_hfLinkView);
         }
         _web.Hide();
@@ -1056,44 +1057,6 @@ internal sealed class PreviewWindow : Form
         _hfLinkView.BringToFront();
         _hfLinkView.Select();
         _hfLinkView.EnterView();
-    }
-
-    private Task ShowHfContactsMapAsync(IReadOnlyList<HfHeardStation> contacts)
-    {
-        if (_server is null || _web.CoreWebView2 is null) return Task.CompletedTask;
-        string address = _server.HfContactsMapUrl;
-        var points = contacts
-            .Select(contact => (contact.Callsign, contact.Grid, Center: Maidenhead.Center(contact.Grid)))
-            .Where(contact => contact.Center.HasValue)
-            .Select(contact => new { callsign = contact.Callsign, grid = contact.Grid,
-                latitude = contact.Center!.Value.Latitude, longitude = contact.Center.Value.Longitude })
-            .ToArray();
-        using var dialog = new Form { Text = "HFLink contact map", StartPosition = FormStartPosition.CenterParent,
-            ClientSize = new Size(900, 580), MinimumSize = new Size(500, 350) };
-        using var map = new WebView2 { Dock = DockStyle.Fill };
-        dialog.Controls.Add(map);
-        HfLinkTheme.Apply(dialog);
-        dialog.Shown += async (_, _) =>
-        {
-            try
-            {
-                await map.EnsureCoreWebView2Async(_web.CoreWebView2.Environment);
-                map.CoreWebView2.NavigationStarting += (_, args) => args.Cancel = args.Uri != address;
-                map.CoreWebView2.NewWindowRequested += (_, args) => args.Handled = true;
-                map.CoreWebView2.NavigationCompleted += (_, args) =>
-                {
-                    if (args.IsSuccess && !map.IsDisposed)
-                        map.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(points));
-                };
-                map.Source = new Uri(address);
-            }
-            catch (Exception error) when (error is InvalidOperationException or System.Runtime.InteropServices.COMException)
-            {
-                if (!dialog.IsDisposed) MessageBox.Show(dialog, error.Message, "HFLink contact map");
-            }
-        };
-        dialog.ShowDialog(this);
-        return Task.CompletedTask;
     }
 
     private void NotifyHfLinkMessage(HfMessage message)
@@ -1111,7 +1074,7 @@ internal sealed class PreviewWindow : Form
         _hfLinkView!.SelectMessage(message, clearFilter: true);
     }
 
-    private static bool CheckJs8HfLink(HfJs8View view)
+    private static async Task<bool> CheckJs8HfLinkAsync(HfJs8View view)
     {
         bool nativeDecoder = Js8PhyLab.Executable() is not null;
         string[] expectedTabs = nativeDecoder
@@ -1145,9 +1108,49 @@ internal sealed class PreviewWindow : Form
         tabs.SelectedIndex = 2;
         bool hearsBand = band.Rows.Count == 2 && (string?)band.Rows[0].Cells[4].Value == "M0ABC: G1XYZ MSG HEARD ON BAND ♢";
         tabs.SelectedIndex = 3;
+        using var stations = JsonDocument.Parse("""
+            {"M0ABC":{"GRID":"IO91","SNR":-16},"G1XYZ":{"GRID":"IO75","SNR":-12},"G3XYZ":{"SNR":-18}}
+            """);
+        view.HandleApiMessage(new("RX.CALL_ACTIVITY", "", stations.RootElement));
         bool heardContact = commandContact.Visible && commandContact.Enabled && !commandContact.Checked;
+        bool mapWorks = await CheckHfContactsMapAsync(view);
         tabs.SelectedIndex = 0;
-        return separate && hearsBand && heardContact && !broadcast.Visible && direct.Visible && direct.Text == "DIRECT DRAFT";
+        return separate && hearsBand && heardContact && mapWorks && band.VirtualMode &&
+            !broadcast.Visible && direct.Visible && direct.Text == "DIRECT DRAFT";
+    }
+
+    private static async Task<bool> CheckHfContactsMapAsync(HfJs8View view)
+    {
+        if (view.Controls.Find("hfLinkContacts", true).SingleOrDefault() is not DataGridView list || !list.VirtualMode ||
+            view.Controls.Find("hfLinkShowAllContacts", true).SingleOrDefault() is not Button showAll ||
+            view.Controls.Find("hfLinkContactsMap", true).SingleOrDefault() is not WebView2 map)
+            return false;
+
+        async Task<bool> WaitForAsync(string expression)
+        {
+            for (int attempt = 0; attempt < 70; attempt++)
+            {
+                if (map.CoreWebView2 is { } core &&
+                    await core.ExecuteScriptAsync(expression) == "true") return true;
+                await Task.Delay(100);
+            }
+            return false;
+        }
+
+        const string all = "document.querySelectorAll('.hf-contact-marker').length===2 && document.getElementById('position')?.textContent.includes('1 without a locator')";
+        if (!await WaitForAsync(all) || list.Rows.Count != 3) return false;
+
+        var target = list.Rows.Cast<DataGridViewRow>().Single(row => (string?)row.Cells[0].Value == "G1XYZ");
+        if (ReferenceEquals(list.CurrentCell, target.Cells[0]))
+            list.CurrentCell = list.Rows.Cast<DataGridViewRow>().First(row => row != target).Cells[0];
+        list.CurrentCell = target.Cells[0];
+        if (!await WaitForAsync("document.querySelectorAll('.hf-contact-marker').length===2 && document.getElementById('position')?.textContent.includes('G1XYZ · IO75') && document.querySelector('.leaflet-tooltip')?.textContent.includes('G1XYZ')"))
+            return false;
+
+        list.CurrentCell = list.Rows.Cast<DataGridViewRow>().Single(row => (string?)row.Cells[0].Value == "G3XYZ").Cells[0];
+        if (!await WaitForAsync("document.getElementById('position')?.textContent.includes('G3XYZ · no Maidenhead locator')")) return false;
+        showAll.PerformClick();
+        return await WaitForAsync(all);
     }
 
     private async Task ReturnToRadioAsync()

@@ -26,11 +26,18 @@ internal sealed class HfJs8View : UserControl
     private readonly TabControl _tabs = new() { Dock = DockStyle.Fill };
     private readonly TabPage _inbox = new("Inbox"), _public = new("Public"), _contacts = new("Contacts"), _history = new("Earlier HFLink history");
     private readonly TabPage _band = new("Band activity");
-    private readonly DataGridView _inboxRows = Grid("Time", "From", "To", "Status", "Message");
-    private readonly DataGridView _publicRows = Grid("Time", "From", "To", "Status", "Message");
-    private readonly DataGridView _contactRows = Grid("Callsign", "Last heard", "SNR", "Grid locator", "Contact type");
-    private readonly DataGridView _historyRows = Grid("Time", "From", "To", "Status", "Message");
-    private readonly DataGridView _bandRows = Grid("Time", "Dial", "Offset", "SNR", "Decoded text");
+    private sealed record ContactRow(HfHeardStation Station, int? Snr, bool IsCommand);
+    private readonly HfVirtualGrid<HfMessage> _inboxRows = MessageGrid(), _publicRows = MessageGrid(), _historyRows = MessageGrid();
+    private readonly HfVirtualGrid<ContactRow> _contactRows = new(row => row.Station.Callsign,
+        ("Callsign", row => row.Station.Callsign), ("Last heard", row => row.Station.LastHeard.ToLocalTime().ToString("g")),
+        ("SNR", row => row.Snr is { } snr ? $"{snr} dB" : ""), ("Grid locator", row => row.Station.Grid),
+        ("Contact type", row => row.IsCommand ? "Command" : "Standard JS8"));
+    private readonly HfVirtualGrid<Js8BandDecode> _bandRows = new(row => row,
+        ("Time", row => row.Time.ToLocalTime().ToString("HH:mm:ss")),
+        ("Dial", row => row.Dial is { } dial ? $"{dial / 1_000_000m:0.000000} MHz" : ""),
+        ("Offset", row => $"{row.Offset} Hz"), ("SNR", row => row.Snr is { } snr ? $"{snr} dB" : ""), ("Decoded text", row => row.Text));
+    private readonly HashSet<TabPage> _dirtyTabs = [];
+    private readonly System.Windows.Forms.Timer _rowRefresh = new() { Interval = 200 };
     private int _bandRowsToShow = BandActivityLimit;
     private readonly TextBox _destination = new() { Width = 120, MaxLength = 15, AccessibleName = "Destination callsign" };
     private readonly TextBox _draft = new() { Width = 400, MaxLength = 180, AccessibleName = "JS8 message" };
@@ -40,7 +47,7 @@ internal sealed class HfJs8View : UserControl
     private readonly Label _target = new() { Text = "To", AutoSize = true, Anchor = AnchorStyles.Left };
     private readonly Button _send, _broadcast, _leaveAtRelay, _checkRelay, _retrieve;
     private readonly Button _installJs8, _waterfallToggle, _stopTx, _dial;
-    private readonly Func<IReadOnlyList<HfHeardStation>, Task>? _showContactMap;
+    private readonly HfContactsMap? _contactMap;
     private readonly Dictionary<string, int> _snr = new(StringComparer.Ordinal);
     private Js8LinkSettings _settings;
     private CancellationTokenSource? _lifetime;
@@ -55,7 +62,7 @@ internal sealed class HfJs8View : UserControl
     private int? _relayMessageId;
 
     public HfJs8View(string directory, bool connectAllowed, Func<Task> returnToRadio, Action<HfMessage> received,
-        Func<IReadOnlyList<HfHeardStation>, Task>? showContactMap = null)
+        HfContactsMap? contactMap = null)
     {
         _store = new HfLink(Path.Combine(directory, "hflink-native.sqlite3"), stationSimulation: false);
         _settings = _store.Js8Settings();
@@ -67,7 +74,7 @@ internal sealed class HfJs8View : UserControl
         string? phy = Js8PhyLab.Executable();
         _connectAllowed = connectAllowed;
         _received = received;
-        _showContactMap = showContactMap;
+        _contactMap = contactMap;
         Dock = DockStyle.Fill;
         AccessibleName = "HFLink for JS8Call";
         Font = new Font("Segoe UI", 10);
@@ -120,7 +127,7 @@ internal sealed class HfJs8View : UserControl
         _retrieve = Button("Retrieve message", () => RelayQueryAsync(_relayMessageId));
         var reply = Button("Reply", () =>
         {
-            if (_inboxRows.CurrentRow?.Tag is HfMessage message && message.Incoming) ComposeTo(message.From);
+            if (_inboxRows.SelectedItem is { } message && message.Incoming) ComposeTo(message.From);
             return Task.CompletedTask;
         });
         AddGrid(_inbox, _inboxRows, Row(reply, _checkRelay, _retrieve, DeleteButton(_inboxRows)));
@@ -132,24 +139,44 @@ internal sealed class HfJs8View : UserControl
         AddGrid(_band, _bandRows, Row(Button("Show earlier activity", () =>
         {
             _bandRowsToShow += BandActivityLimit;
-            RefreshBandRows();
+            MarkRowsDirty(_band);
+            RefreshVisibleRows();
             return Task.CompletedTask;
         })));
         var contactMessage = Button("Message station", () =>
         {
-            if (_contactRows.CurrentRow?.Tag is HfHeardStation station) ComposeTo(station.Callsign);
+            if (_contactRows.SelectedItem?.Station is { } station) ComposeTo(station.Callsign);
             return Task.CompletedTask;
         });
         _contactRows.CellDoubleClick += (_, args) =>
         {
-            if (args.RowIndex >= 0 && _contactRows.Rows[args.RowIndex].Tag is HfHeardStation station) ComposeTo(station.Callsign);
+            if (args.RowIndex >= 0 && _contactRows.ItemAt(args.RowIndex)?.Station is { } station) ComposeTo(station.Callsign);
         };
-        var contactMap = Button("Map", () => _showContactMap?.Invoke(_store.HeardStations(false)) ?? Task.CompletedTask);
-        contactMap.Enabled = _showContactMap is not null;
+        var showAllContacts = Button("Show all on map", () =>
+        {
+            _contactMap?.FocusContact(null);
+            return Task.CompletedTask;
+        });
+        showAllContacts.Visible = _contactMap is not null;
+        showAllContacts.Name = "hfLinkShowAllContacts";
+        _contactRows.Name = "hfLinkContacts";
+        _contactRows.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
+        foreach (DataGridViewColumn column in _contactRows.Columns) column.AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
+        _contactRows.Columns[1].FillWeight = 150;
+        _contactRows.Columns[2].FillWeight = 65;
+        _contactRows.CurrentCellChanged += (_, _) =>
+        {
+            if (!_contactRows.UpdatingItems && _tabs.SelectedTab == _contacts)
+                _contactMap?.FocusContact(_contactRows.SelectedItem?.Station.Callsign);
+        };
+        _contactRows.CellClick += (_, args) =>
+        {
+            if (args.RowIndex >= 0) _contactMap?.FocusContact(_contactRows.ItemAt(args.RowIndex)?.Station.Callsign);
+        };
         _commandContact.Name = "hfLinkCommandContact";
         _commandContact.Click += (_, _) =>
         {
-            if (_contactRows.CurrentRow?.Tag is not HfHeardStation station) return;
+            if (_contactRows.SelectedItem?.Station is not { } station) return;
             try
             {
                 _store.SetJs8CommandContact(station.Callsign, !_commandContacts.Contains(station.Callsign));
@@ -157,13 +184,30 @@ internal sealed class HfJs8View : UserControl
                 SetStatus(_commandContacts.Contains(station.Callsign)
                     ? $"{station.Callsign} marked as a Command contact. Sending uses standard JS8."
                     : $"{station.Callsign} set to standard JS8.");
-                RefreshContacts();
+                MarkRowsDirty(_contacts);
+                RefreshVisibleRows();
                 SetActions();
             }
             catch (Microsoft.Data.Sqlite.SqliteException error) { SetStatus(error.Message); }
         };
         _contactRows.SelectionChanged += (_, _) => UpdateCommandContact();
-        AddGrid(_contacts, _contactRows, Row(contactMessage, contactMap, _commandContact));
+        var contactActions = Row(contactMessage, _commandContact, showAllContacts);
+        if (_contactMap is null) AddGrid(_contacts, _contactRows, contactActions);
+        else
+        {
+            var split = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
+            split.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            split.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            var list = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
+            list.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            list.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            list.Controls.Add(_contactRows, 0, 0);
+            list.Controls.Add(contactActions, 0, 1);
+            _contactMap.Dock = DockStyle.Fill;
+            split.Controls.Add(list, 0, 0);
+            split.Controls.Add(_contactMap, 1, 0);
+            _contacts.Controls.Add(split);
+        }
         AddGrid(_history, _historyRows, Row(DeleteButton(_historyRows)));
         _send = Button("Send direct…", () => SendAsync(publicChat: false));
         _broadcast = Button("Broadcast…", () => SendAsync(publicChat: true));
@@ -173,22 +217,30 @@ internal sealed class HfJs8View : UserControl
         _leaveAtRelay = Button("Leave at relay…", () => SendAsync(publicChat: false, viaRelay: true));
         layout.Controls.Add(Row(_target, _destination,
             _draft, _broadcastDraft, _send, _broadcast, _leaveAtRelay), 0, 4);
-        _tabs.SelectedIndexChanged += (_, _) =>
+        _rowRefresh.Tick += (_, _) =>
         {
-            if (_tabs.SelectedTab == _band) RefreshBandRows();
+            _rowRefresh.Stop();
+            RefreshVisibleRows();
+        };
+        _tabs.SelectedIndexChanged += async (_, _) =>
+        {
+            RefreshVisibleRows();
             SetActions();
+            if (_tabs.SelectedTab == _contacts && _contactMap is not null) await _contactMap.LoadAsync();
         };
         _destination.TextChanged += (_, _) => SetActions();
         SendOnEnter(_draft, _send);
         SendOnEnter(_broadcastDraft, _broadcast);
         HfLinkTheme.Apply(this);
         SetStatus(_connectAllowed ? "Configure your HF station in Settings." : "JS8Call connection is disabled in this test or preview.");
-        RefreshRows();
+        MarkRowsDirty(_inbox, _public, _history, _contacts, _band);
+        SetActions();
     }
 
     public void EnterView()
     {
         RefreshWaterfall();
+        RefreshVisibleRows();
         if (!_connectAllowed) return;
         string? executable = Js8CallPrerequisite.FindExecutable();
         _js8Installed = executable is not null;
@@ -227,6 +279,7 @@ internal sealed class HfJs8View : UserControl
     {
         SaveDrafts();
         StopWaterfall();
+        _rowRefresh.Stop();
         if (_lab is not null) await _lab.StopAsync();
     }
 
@@ -380,23 +433,23 @@ internal sealed class HfJs8View : UserControl
             _store.HearJs8Stations(data.Params.EnumerateObject()
                 .Where(entry => Js8CallClient.TryCall(entry.Name, out _))
                 .Select(entry => Heard(entry.Name, entry.Value)));
-            RefreshContacts();
+            MarkRowsDirty(_contacts);
         }
         else if (data.Type == "RX.SPOT" && Js8CallClient.TryCall(Js8CallClient.Text(data.Params, "CALL"), out string heard))
         {
             _store.HearJs8Stations([Heard(heard, data.Params)]);
-            RefreshContacts();
+            MarkRowsDirty(_contacts);
         }
         else if (data.Type == "RX.ACTIVITY")
         {
-            if (AddBandDecode(data.Params, data.Value) && _tabs.SelectedTab == _band) RefreshBandRows();
+            if (AddBandDecode(data.Params, data.Value)) MarkRowsDirty(_band);
         }
         else if (data.Type == "RX.BAND_ACTIVITY" && data.Params.ValueKind == JsonValueKind.Object)
         {
             bool changed = false;
             foreach (var entry in data.Params.EnumerateObject())
                 changed |= AddBandDecode(entry.Value, Js8CallClient.Text(entry.Value, "TEXT"));
-            if (changed && _tabs.SelectedTab == _band) RefreshBandRows();
+            if (changed) MarkRowsDirty(_band);
         }
         else if (data.Type == "RX.DIRECTED" && Js8CallClient.DecodeReceived(data.Params, data.Value) is { } incoming)
         {
@@ -404,10 +457,10 @@ internal sealed class HfJs8View : UserControl
             if (!string.IsNullOrWhiteSpace(frame))
             {
                 if (!frame.StartsWith(incoming.From + ":", StringComparison.OrdinalIgnoreCase)) frame = $"{incoming.From}: {frame}";
-                if (AddBandDecode(data.Params, frame) && _tabs.SelectedTab == _band) RefreshBandRows();
+                if (AddBandDecode(data.Params, frame)) MarkRowsDirty(_band);
             }
             _store.HearJs8Stations([Heard(incoming.From, data.Params)]);
-            RefreshContacts();
+            MarkRowsDirty(_contacts);
             StoreReceived(incoming, notify: true);
         }
         else if (data.Type == "INBOX.MESSAGES" && data.Params.ValueKind == JsonValueKind.Object &&
@@ -418,7 +471,7 @@ internal sealed class HfJs8View : UserControl
                 if (Js8CallClient.Text(message, "type") is "READ" or "UNREAD" && message.TryGetProperty("params", out var fields) &&
                     Js8CallClient.DecodeReceived(fields) is { } stored)
                     changed |= StoreReceived(stored, notify: false);
-            if (changed) RefreshRows();
+            if (changed) MarkRowsDirty(_inbox, _public);
         }
     }
 
@@ -428,15 +481,6 @@ internal sealed class HfJs8View : UserControl
         if (text.Length == 0 || Js8CallClient.Number(parameters, "OFFSET") is not int offset) return false;
         return _store.SaveJs8BandDecode(new(Js8CallClient.Time(parameters), Js8CallClient.Number(parameters, "DIAL"),
             offset, Js8CallClient.Number(parameters, "SNR"), text));
-    }
-
-    private void RefreshBandRows()
-    {
-        _bandRows.Rows.Clear();
-        foreach (var entry in _store.LoadJs8BandActivity(_bandRowsToShow))
-            _bandRows.Rows.Add(entry.Time.ToLocalTime().ToString("HH:mm:ss"),
-                entry.Dial is { } dial ? $"{dial / 1_000_000m:0.000000} MHz" : "", $"{entry.Offset} Hz",
-                entry.Snr is { } snr ? $"{snr} dB" : "", entry.Text);
     }
 
     private HfHeardStation Heard(string call, JsonElement parameters)
@@ -477,7 +521,7 @@ internal sealed class HfJs8View : UserControl
         if (_store.RecordJs8Received(incoming, publicChat ? HfMessageFormat.Js8Public : HfMessageFormat.Js8Direct) is not { } message) return false;
         if (notify)
         {
-            RefreshRows();
+            MarkRowsDirty(publicChat ? _public : _inbox);
             _received(message);
         }
         return true;
@@ -537,7 +581,7 @@ internal sealed class HfJs8View : UserControl
         finally
         {
             _sending = false;
-            if (!IsDisposed) { RefreshRows(); SetActions(); }
+            if (!IsDisposed) { MarkRowsDirty(MessageTab(format)); SetActions(); }
         }
     }
 
@@ -617,7 +661,7 @@ internal sealed class HfJs8View : UserControl
         {
             _queueProbe = null;
             _sending = false;
-            if (!IsDisposed) { RefreshRows(); SetActions(); }
+            if (!IsDisposed) { MarkRowsDirty(_public); SetActions(); }
         }
     }
 
@@ -741,8 +785,8 @@ internal sealed class HfJs8View : UserControl
     {
         bool isPublic = message.Format == HfMessageFormat.Js8Public;
         _tabs.SelectedTab = isPublic ? _public : _inbox;
-        foreach (DataGridViewRow row in (isPublic ? _publicRows : _inboxRows).Rows)
-            if (row.Tag is HfMessage item && item.Id == message.Id) { row.DataGridView!.CurrentCell = row.Cells[0]; break; }
+        RefreshVisibleRows();
+        (isPublic ? _publicRows : _inboxRows).SelectItem(message.Id);
     }
 
     private void ComposeTo(string callsign)
@@ -784,60 +828,59 @@ internal sealed class HfJs8View : UserControl
 
     private void SetStatus(string text) { if (!IsDisposed) _status.Text = text; }
 
-    private void RefreshRows()
+    private TabPage MessageTab(HfMessageFormat format) => format switch
     {
-        var messages = _store.Messages(limit: -1);
-        FillMessages(_publicRows, messages.Where(message => message.Format == HfMessageFormat.Js8Public));
-        FillMessages(_inboxRows, messages.Where(message => message.Format is HfMessageFormat.Js8Direct or HfMessageFormat.Js8Relay));
-        FillMessages(_historyRows, messages.Where(message => message.Format is HfMessageFormat.HfLink or HfMessageFormat.MercuryChat or HfMessageFormat.MercuryBroadcast));
-        RefreshContacts();
-        SetActions();
+        HfMessageFormat.Js8Public => _public,
+        HfMessageFormat.Js8Direct or HfMessageFormat.Js8Relay => _inbox,
+        _ => _history
+    };
+
+    private void MarkRowsDirty(params TabPage[] tabs)
+    {
+        _dirtyTabs.UnionWith(tabs);
+        if (Visible && _tabs.SelectedTab is { } selected && _dirtyTabs.Contains(selected) && !_rowRefresh.Enabled)
+            _rowRefresh.Start();
+    }
+
+    private void RefreshVisibleRows()
+    {
+        if (!Visible || _tabs.SelectedTab is not { } tab || !_dirtyTabs.Remove(tab)) return;
+        try
+        {
+            if (tab == _inbox) _inboxRows.SetItems(_store.Messages(-1, [HfMessageFormat.Js8Direct, HfMessageFormat.Js8Relay]));
+            else if (tab == _public) _publicRows.SetItems(_store.Messages(-1, [HfMessageFormat.Js8Public]));
+            else if (tab == _history) _historyRows.SetItems(_store.Messages(-1,
+                [HfMessageFormat.HfLink, HfMessageFormat.MercuryChat, HfMessageFormat.MercuryBroadcast]));
+            else if (tab == _band) _bandRows.SetItems(_store.LoadJs8BandActivity(_bandRowsToShow));
+            else if (tab == _contacts) RefreshContactRows();
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException error)
+        {
+            _dirtyTabs.Add(tab);
+            SetStatus($"Could not load HFLink history. {error.Message}");
+        }
     }
 
     private void UpdateCommandContact()
     {
-        string? call = (_contactRows.CurrentRow?.Tag as HfHeardStation)?.Callsign;
+        string? call = _contactRows.SelectedItem?.Station.Callsign;
         _commandContact.Enabled = call is not null;
         _commandContact.Checked = call is not null && _commandContacts.Contains(call);
     }
 
-    private void RefreshContacts()
+    private void RefreshContactRows()
     {
-        string? selected = (_contactRows.CurrentRow?.Tag as HfHeardStation)?.Callsign;
-        _contactRows.Rows.Clear();
-        foreach (var station in _store.HeardStations(simulated: false).Where(station => station.LastFormat == HfMessageFormat.Js8Direct))
-        {
-            int index = _contactRows.Rows.Add(station.Callsign, station.LastHeard.ToLocalTime().ToString("g"),
-                _snr.TryGetValue(station.Callsign, out int snr) ? $"{snr} dB" : "", station.Grid,
-                _commandContacts.Contains(station.Callsign) ? "Command" : "Standard JS8");
-            _contactRows.Rows[index].Tag = station;
-            if (selected == station.Callsign) _contactRows.CurrentCell = _contactRows.Rows[index].Cells[0];
-        }
+        var stations = _store.HeardStations(simulated: false).Where(station => station.LastFormat == HfMessageFormat.Js8Direct).ToArray();
+        _contactRows.SetItems(stations.Select(station => new ContactRow(station,
+            _snr.TryGetValue(station.Callsign, out int snr) ? snr : null, _commandContacts.Contains(station.Callsign))).ToArray());
+        _contactMap?.SetContacts(stations);
         UpdateCommandContact();
     }
 
-    private static void FillMessages(DataGridView grid, IEnumerable<HfMessage> messages)
-    {
-        Guid? selected = (grid.CurrentRow?.Tag as HfMessage)?.Id;
-        grid.Rows.Clear();
-        foreach (var message in messages)
-        {
-            int index = grid.Rows.Add(message.Created.ToLocalTime().ToString("g"), message.From, message.To,
-                message.Status == HfStatus.Submitted ? "Submitted to JS8Call" : message.Simulated ? $"Simulation · {message.Status}" : message.Status.ToString(), message.Text);
-            grid.Rows[index].Tag = message;
-            if (selected == message.Id) grid.CurrentCell = grid.Rows[index].Cells[0];
-        }
-    }
-
-    private static DataGridView Grid(params string[] headings)
-    {
-        var grid = new DataGridView { Dock = DockStyle.Fill, ReadOnly = true, AllowUserToAddRows = false,
-            AllowUserToDeleteRows = false, MultiSelect = false, RowHeadersVisible = false, SelectionMode = DataGridViewSelectionMode.FullRowSelect };
-        foreach (string heading in headings)
-            grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = heading, Width = 125, SortMode = DataGridViewColumnSortMode.NotSortable });
-        grid.Columns[^1].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
-        return grid;
-    }
+    private static HfVirtualGrid<HfMessage> MessageGrid() => new(message => message.Id,
+        ("Time", message => message.Created.ToLocalTime().ToString("g")), ("From", message => message.From), ("To", message => message.To),
+        ("Status", message => message.Status == HfStatus.Submitted ? "Submitted to JS8Call" :
+            message.Simulated ? $"Simulation · {message.Status}" : message.Status.ToString()), ("Message", message => message.Text));
 
     private static void AddGrid(TabPage tab, DataGridView grid, Control? actions = null)
     {
@@ -854,14 +897,15 @@ internal sealed class HfJs8View : UserControl
         return row;
     }
 
-    private Button DeleteButton(DataGridView grid) => Button("Delete message…", () =>
+    private Button DeleteButton(HfVirtualGrid<HfMessage> grid) => Button("Delete message…", () =>
     {
-        if (grid.CurrentRow?.Tag is HfMessage message &&
+        if (grid.SelectedItem is { } message &&
             MessageBox.Show(this, "Delete this message from HFLink on this PC?", "Delete HFLink message",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
         {
             _store.DeleteMessage(message);
-            RefreshRows();
+            MarkRowsDirty(MessageTab(message.Format));
+            RefreshVisibleRows();
         }
         return Task.CompletedTask;
     });
@@ -885,6 +929,7 @@ internal sealed class HfJs8View : UserControl
         {
             DisarmRepeatBroadcast();
             _broadcastTimer.Dispose();
+            _rowRefresh.Dispose();
             _installerDownload?.Cancel();
             _lifetime?.Cancel();
         }

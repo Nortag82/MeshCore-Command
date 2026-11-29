@@ -14,7 +14,7 @@ The official engine can also be installed from the [JS8Call downloads page](http
 ## Inbox and heard stations
 
 - **Inbox** shows directed messages and imports incoming messages from the local JS8Call inbox. To send, enter a callsign and message, press **Enter** or select **Send direct…**, and confirm.
-- **Contacts** lists stations JS8Call hears and shows their last-heard times, available signal reports and reported Maidenhead locators. Select **Map** to see the centres of those grid squares on the offline map already selected in Command. Select a callsign and choose **Message station** to address it.
+- **Contacts** lists stations JS8Call hears and shows their last-heard times, available signal reports and reported Maidenhead locators. The map beside the list shows contacts with a Maidenhead locator on the offline basemap selected in Command. Select a callsign to highlight and centre its approximate location, or choose **Show all on map** to fit all located contacts. Contacts without a locator still appear in the list. Choose **Message station** to address the selected callsign.
 - Tick **Command contact** on a heard callsign you know uses MeshCore Command. HFLink saves the choice with the callsign. Current messages still use standard JS8, including messages to Command contacts.
 - **Submitted to JS8Call** means HFLink handed the message to the modem. Use JS8Call to see transmit progress.
 - **Delete message…** removes the selected entry from local HFLink history after confirmation. Manage the standalone JS8Call inbox in JS8Call.
