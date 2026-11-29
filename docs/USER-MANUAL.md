@@ -91,7 +91,7 @@ Select a repeater in the searchable list on the left. Use Overview to log in and
 Search for a repeater on **Repeaters**, select it and log in with its admin password. You can optionally save the password in Windows Credential Manager and star the repeater for easier access.
 
 - **Status** and **Telemetry** show supported readings when returned by the node.
-- **Refresh neighbours** requests the current list. **Discover neighbours** starts discovery, counts down 60 seconds and then requests the list again.
+- **Refresh neighbours** requests the repeater’s current list. It uses a saved repeater password to log in when needed. If the request times out, open **Overview**, check you can log in and read **Status**, then retry. **Discover neighbours** starts a new discovery, counts down 60 seconds and then requests the list.
 - The neighbour map needs a unique contact match and valid advertised locations at both ends. A listed SNR is what the selected repeater reported, not a guaranteed bidirectional measurement.
 - **Read settings** and the remote command controls depend on the repeater firmware. Read and verify values before changing them. To set its location, log in, open **Choose repeater location on map**, click a point, and choose **Set location**. Confirm the coordinates, then use **Read settings** to check both values; queued commands are not confirmation of a successful save. If the link fails, latitude may have changed while longitude did not. Map tiles require internet access.
 - The region controls can read the tree and send individual region changes. Review the result and explicitly save the region configuration when appropriate. The app does not automatically install a ScotMesh region tree.

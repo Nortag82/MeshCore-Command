@@ -1,3 +1,4 @@
+import {requestNeighbourPage} from './repeater-neighbours.js';
 import {requestTelemetry} from './telemetry-request.js';
 import {createTerrainTransfer} from './terrain-transfer.js';
 import {createSettingsLocationMap} from './settings-location-map.js';
@@ -26,14 +27,74 @@ export function createRepeaterTools({state,getConnection,exclusive,toast,hex,ref
  $('repeat-favorite').onclick=()=>{const c=picked();if(c)try{favorites.toggle(hex(c.publicKey))}catch(e){toast(e.message,'error')}};
  async function task(action){try{await action()}catch(e){logger('Error: '+(e?.message||String(e)||'Request failed'));toast('Repeater request failed','error')}}
  $('repeat-refresh').onclick=()=>task(()=>exclusive(refreshContacts));
- $('repeater-select').onchange=async()=>{$('repeat-log').textContent='No responses for this repeater yet.';$('repeat-settings-status').textContent='Read settings to load the current values.';for(const id of ['repeat-read-role','repeat-read-advert','repeat-read-flood'])$(id).textContent='Not read';$('repeat-setting-name').value='';$('repeat-setting-forward').value='';$('repeat-setting-lat').value='';$('repeat-setting-lon').value='';$('repeat-location-status').textContent='';$('repeat-advert-status').textContent='Log in, then choose an advert. The repeater response will appear here.';repeaterLocationMap.reset();if(discoveryTimer!==null||$('repeat-discover').disabled)cancelDiscovery('Discovery cancelled: repeater changed.');loggedKey='';$('repeater-settings').hidden=true;$('repeat-status-view').hidden=true;$('repeat-status-view').replaceChildren();if(pendingSetting){pendingSetting.reject(Error('Repeater selection changed.'));pendingSetting=null}$('neighbour-list').replaceChildren();$('repeat-password').value='';$('repeat-save-password').checked=false;if(neighbourLayer)neighbourLayer.clearLayers();$('neighbour-map-status').textContent='Refresh neighbours to display known links on the map.';render();selectRepeatTab('overview');const key=$('repeater-select').value;if(!key)return;try{const result=await credential('get',key);if($('repeater-select').value===key&&result.password!==null&&!$('repeat-password').value){$('repeat-password').value=result.password;$('repeat-save-password').checked=true}}catch(e){logger(e.message)}};
+ $('repeater-select').onchange=async()=>{$('repeat-log').textContent='No responses for this repeater yet.';$('repeat-settings-status').textContent='Read settings to load the current values.';for(const id of ['repeat-read-role','repeat-read-advert','repeat-read-flood'])$(id).textContent='Not read';$('repeat-setting-name').value='';$('repeat-setting-forward').value='';$('repeat-setting-lat').value='';$('repeat-setting-lon').value='';$('repeat-location-status').textContent='';$('repeat-advert-status').textContent='Log in, then choose an advert. The repeater response will appear here.';repeaterLocationMap.reset();if(discoveryTimer!==null||$('repeat-discover').disabled)cancelDiscovery('Discovery cancelled: repeater changed.');loggedKey='';$('repeater-settings').hidden=true;$('repeat-status-view').hidden=true;$('repeat-status-view').replaceChildren();if(pendingSetting){pendingSetting.reject(Error('Repeater selection changed.'));pendingSetting=null}$('neighbour-list').replaceChildren();$('neighbour-refresh-status').textContent='';$('repeat-password').value='';$('repeat-save-password').checked=false;if(neighbourLayer)neighbourLayer.clearLayers();$('neighbour-map-status').textContent='Refresh neighbours to display known links on the map.';render();selectRepeatTab('overview');const key=$('repeater-select').value;if(!key)return;try{const result=await credential('get',key);if($('repeater-select').value===key&&result.password!==null&&!$('repeat-password').value){$('repeat-password').value=result.password;$('repeat-save-password').checked=true}}catch(e){logger(e.message)}};
  $('repeater-select').addEventListener('change',()=>{$('repeat-region-tree').textContent='Not read.';$('repeat-region-status').textContent='Read the tree before making changes.';$('repeat-path-hash').value='';$('repeat-path-hash-status').textContent='Current setting not read.';});
  $('repeat-forget-password').onclick=()=>task(async()=>{const c=requireRepeater();await credential('delete',hex(c.publicKey));$('repeat-password').value='';$('repeat-save-password').checked=false;toast('Saved repeater password removed.');});
  $('repeat-login').onclick=()=>task(async()=>{const c=requireRepeater(),key=hex(c.publicKey),pass=$('repeat-password').value,save=$('repeat-save-password').checked;loggedKey='';$('repeater-settings').hidden=true;logger('Logging in to '+(c.advName||hex(c.publicKey,4))+'…');try{await exclusive(()=>getConnection().login(c.publicKey,pass,10000));if(picked()!==c)return;loggedKey=key;loggedConnection=getConnection();selectRepeatTab('settings');logger('Login accepted.');if(save){await credential('save',key,pass);toast('Password saved in Windows Credential Manager.')}}finally{$('repeat-password').value='';}});
  $('repeat-status').onclick=()=>task(async()=>{const c=requireRepeater(),key=hex(c.publicKey),conn=getConnection();logger('Requesting status…');const x=await exclusive(()=>conn.getStatus(c.publicKey,10000));if(!state.connected||getConnection()!==conn||hex(picked()?.publicKey)!==key)return;const view=$('repeat-status-view');view.hidden=false;renderStatus(view,x);logger('Status received.');view.scrollIntoView({behavior:'smooth',block:'nearest'});});
  $('repeat-telemetry').onclick=()=>task(async()=>{const c=requireRepeater(),key=hex(c.publicKey),conn=getConnection();logger('Requesting telemetry…');const x=await exclusive(()=>requestTelemetry(conn,c.publicKey,Constants,10000));if(!state.connected||getConnection()!==conn||hex(picked()?.publicKey)!==key)return;const view=$('repeat-status-view');view.hidden=false;renderTelemetry(view,decodeTelemetry(x.lppSensorData));logger('Telemetry received.');view.scrollIntoView({behavior:'smooth',block:'nearest'});});
- async function refreshNeighbours(){const c=requireRepeater(),key=hex(c.publicKey),conn=getConnection();logger('Requesting neighbours…');const entries=[];let total=0;do{if(!state.connected||getConnection()!==conn||hex(picked()?.publicKey)!==key)throw Error('Repeater or connection changed during refresh.');const page=await exclusive(()=>conn.getNeighbours(c.publicKey,10,entries.length,0,8));total=page.totalNeighboursCount;entries.push(...page.neighbours);if(!page.neighbours.length)break;}while(entries.length<total&&entries.length<500);if(!state.connected||getConnection()!==conn||hex(picked()?.publicKey)!==key)throw Error('Repeater or connection changed during refresh.');drawNeighbours(picked(),entries,total);logger(`Received ${entries.length} of ${total} neighbours.`);return entries.length;}
- $('repeat-neighbours').onclick=()=>task(refreshNeighbours);
+ let refreshingNeighbours = false;
+ async function refreshNeighbours() {
+  if (refreshingNeighbours) throw Error('A neighbour refresh is already running.');
+  const status = $('neighbour-refresh-status'), button = $('repeat-neighbours');
+  let c, key, conn;
+  const check = () => {
+   if (!state.connected || getConnection() !== conn || hex(picked()?.publicKey) !== key)
+    throw Error('Repeater or connection changed during refresh.');
+  };
+  refreshingNeighbours = true;
+  button.disabled = true;
+  try {
+   c = requireRepeater();
+   key = hex(c.publicKey);
+   conn = getConnection();
+   if (loggedKey !== key || loggedConnection !== conn) {
+    status.textContent = 'Checking repeater login…';
+    let pass = $('repeat-password').value;
+    if (!pass) {
+     try { pass = (await credential('get', key)).password; } catch {}
+    }
+    check();
+    if (pass) {
+     status.textContent = 'Logging in to the repeater…';
+     try { await exclusive(() => { check(); return conn.login(c.publicKey, pass, 10000); }); }
+     catch (error) { throw Error('Repeater login failed. Check the password and radio path.', {cause:error}); }
+     check();
+     loggedKey = key;
+     loggedConnection = conn;
+    }
+   }
+   status.textContent = 'Requesting the repeater’s saved neighbours…';
+   const entries = [];
+   let total = 0;
+   do {
+    const page = await exclusive(() => {
+     check();
+     return requestNeighbourPage(conn, c.publicKey, Constants, entries.length, Math.min(10, 500 - entries.length));
+    });
+    check();
+    total = page.totalNeighboursCount;
+    entries.push(...page.neighbours);
+    if (!page.neighbours.length) break;
+    if (entries.length < total) status.textContent = `Received ${entries.length} of ${total} neighbours. Requesting the next page…`;
+   } while (entries.length < total && entries.length < 500);
+   drawNeighbours(picked(), entries, total);
+   const summary = total === 0 ? 'The repeater reported no saved neighbours.' : `Received ${entries.length} of ${total} neighbours.`;
+   status.textContent = summary;
+   logger(summary);
+   return entries.length;
+  } catch (error) {
+   if (!key || hex(picked()?.publicKey) === key) status.textContent = error.message;
+   throw error;
+  } finally {
+   refreshingNeighbours = false;
+   button.disabled = false;
+  }
+ }
+ $('repeat-neighbours').onclick=()=>{
+  if (!$('repeat-discover').disabled) $('discovery-box').hidden = true;
+  return task(refreshNeighbours);
+ };
  $('repeat-reset-path').onclick=()=>task(async()=>{let c=requireRepeater();await exclusive(()=>getConnection().resetPath(c.publicKey));logger('Saved direct path cleared; next request will use flooding.');});
  async function sendCommand(command,settingRead=false,confirmed=false,canSend=()=>true){if(readingSettings&&!settingRead)throw Error('Wait for the settings read to finish.');const c=requireRepeater();if(loggedKey!==hex(c.publicKey)||loggedConnection!==getConnection())throw Error('Log in to this repeater first');command=command.trim();if(!command)throw Error('Enter a command');if(new TextEncoder().encode(command).length>120)throw Error('Command too long');if(!confirmed&&/^(reboot|shutdown|poweroff|erase|factory|password|set |clock sync|region (?:deny|remove|delete))/i.test(command)&&!confirm(`Send this change to ${c.advName||'the repeater'}?\n\n${command}`))return;await exclusive(async()=>{const wait=Math.max(0,(lastCliSecond+1)*1000-Date.now());if(wait)await new Promise(resolve=>setTimeout(resolve,wait));if(!state.connected||hex(picked()?.publicKey)!==hex(c.publicKey)||!canSend())throw Error('Repeater, connection or request changed before sending.');lastCliSecond=Math.floor(Date.now()/1000);return getConnection().sendTextMessage(c.publicKey,command,Constants.TxtTypes.CliData)});logger('> '+command+'\nQueued; response will appear when received.');}
  $('repeat-send').onclick=()=>task(()=>sendCommand($('repeat-command').value));$('repeat-quick-send').onclick=()=>task(()=>sendCommand($('repeat-quick').value));
