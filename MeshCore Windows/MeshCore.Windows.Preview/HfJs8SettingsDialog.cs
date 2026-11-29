@@ -11,7 +11,7 @@ internal sealed class HfJs8SettingsDialog : Form
     private static readonly Speed[] Speeds = [new(0, "Normal"), new(4, "Slow"), new(1, "Fast"), new(2, "Turbo"), new(8, "Ultra")];
     internal Js8LinkSettings Settings { get; private set; }
 
-    internal HfJs8SettingsDialog(Js8LinkSettings settings)
+    internal HfJs8SettingsDialog(Js8LinkSettings settings, Action<IWin32Window>? openArchive = null)
     {
         Settings = settings;
         var station = settings.Station;
@@ -44,12 +44,12 @@ internal sealed class HfJs8SettingsDialog : Form
         speed.SelectedItem = Speeds.Single(item => item.Value == (station?.Speed ?? 0));
         var offset = new NumericUpDown { Minimum = 100, Maximum = 3500, Value = station?.Offset ?? 1500, Increment = 10 };
         var txAudio = new TrackBar { Minimum = 0, Maximum = 45, TickFrequency = 5, Value = 45 - (station?.TxAudioAttenuationDb ?? 0),
-            AutoSize = false, Height = 32, Width = 260, AccessibleName = "TX audio level" };
+            AutoSize = false, Height = 32, Width = 240, Name = "hfLinkTxAudioLevel", AccessibleName = "TX audio level" };
         var txAudioValue = new Label { AutoSize = true, Anchor = AnchorStyles.Left };
         void ShowTxLevel() => txAudioValue.Text = txAudio.Value == 45 ? "0 dB (full audio)" : $"−{45 - txAudio.Value} dB";
         txAudio.ValueChanged += (_, _) => ShowTxLevel();
         ShowTxLevel();
-        var txAudioControl = new FlowLayoutPanel { AutoSize = true };
+        var txAudioControl = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
         txAudioControl.Controls.AddRange([txAudio, txAudioValue]);
         var group = new TextBox { Text = settings.PublicGroup, MaxLength = 9 };
         var relay = new TextBox { Text = settings.Relay, MaxLength = 15 };
@@ -58,18 +58,19 @@ internal sealed class HfJs8SettingsDialog : Form
         var repeatMinutes = new NumericUpDown { Minimum = 1, Maximum = 360, Value = settings.BroadcastSchedule?.Minutes ?? 15 };
         foreach (var (caption, control) in new (string, Control)[]
         {
-            ("Station callsign", call), ("Maidenhead locator", grid), ("Radio audio input", input), ("Radio audio output", output),
+            ("TX audio level", txAudioControl), ("Station callsign", call), ("Maidenhead locator", grid), ("Radio audio input", input), ("Radio audio output", output),
             ("PTT method", ptt), ("PTT COM port", serial), ("FT-450 CAT COM port", cat), ("CAT baud rate", baud),
             ("Dial frequency (MHz)", dial), ("PTT delay (seconds)", delay), ("JS8 speed", speed),
-            ("Transmit audio offset (Hz)", offset), ("TX audio level", txAudioControl), ("Public group", group), ("Inbox relay callsign", relay), ("Automatic replies", auto),
+            ("Transmit audio offset (Hz)", offset), ("Public group", group), ("Inbox relay callsign", relay), ("Automatic replies", auto),
             ("Repeat broadcast text", repeatText), ("Repeat interval (minutes)", repeatMinutes)
         })
         {
+            int row = layout.RowStyles.Count;
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            layout.Controls.Add(new Label { Text = caption, Anchor = AnchorStyles.Left, AutoSize = true });
+            layout.Controls.Add(new Label { Text = caption, Anchor = AnchorStyles.Left, AutoSize = true }, 0, row);
             control.Anchor = AnchorStyles.Left | AnchorStyles.Right;
             control.AccessibleName = caption;
-            layout.Controls.Add(control);
+            layout.Controls.Add(control, 1, row);
         }
         var note = new Label { Text = "Leave CAT port blank for manual tuning. Set USB mode on the radio.\nStart or stop repeating broadcasts from the Public tab.", AutoSize = true, Margin = new Padding(3, 8, 3, 4) };
         layout.Controls.Add(note);
@@ -78,6 +79,12 @@ internal sealed class HfJs8SettingsDialog : Form
         var cancel = new HfLinkTheme.ActionButton { Text = "Cancel", AutoSize = true, DialogResult = DialogResult.Cancel };
         var actions = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill };
         actions.Controls.AddRange([save, cancel]);
+        if (openArchive is not null)
+        {
+            var archive = new HfLinkTheme.ActionButton { Text = "Legacy message archive…", AutoSize = true };
+            archive.Click += (_, _) => openArchive(this);
+            actions.Controls.Add(archive);
+        }
         layout.Controls.Add(actions);
         layout.SetColumnSpan(actions, 2);
         Controls.Add(layout);

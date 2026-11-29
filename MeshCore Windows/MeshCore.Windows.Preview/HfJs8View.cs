@@ -10,6 +10,7 @@ namespace MeshCore.Windows.Preview;
 internal sealed class HfJs8View : UserControl
 {
     private const int BandActivityLimit = 250;
+    private static readonly HfMessageFormat[] LegacyFormats = [HfMessageFormat.HfLink, HfMessageFormat.MercuryChat, HfMessageFormat.MercuryBroadcast];
     private readonly HfLink _store;
     private readonly Js8ManagedModem _modem = new();
     private readonly HfWaterfallView _waterfall = new();
@@ -23,11 +24,11 @@ internal sealed class HfJs8View : UserControl
     private (long Id, TaskCompletionSource<int> Response)? _queueProbe;
     private readonly Action<HfMessage> _received;
     private readonly TabControl _tabs = new() { Dock = DockStyle.Fill };
-    private readonly TabPage _inbox = new("Inbox"), _public = new("Public"), _contacts = new("Contacts"), _history = new("Earlier HFLink history");
+    private readonly TabPage _inbox = new("Inbox"), _public = new("Public"), _contacts = new("Contacts");
     private readonly TabPage _band = new("Band activity");
     private const string CommandContactColumn = "hfLinkCommandContact";
     private sealed record ContactRow(HfHeardStation Station, int? Snr);
-    private readonly HfVirtualGrid<HfMessage> _inboxRows = MessageGrid(), _publicRows = MessageGrid(), _historyRows = MessageGrid();
+    private readonly HfVirtualGrid<HfMessage> _inboxRows = MessageGrid(), _publicRows = MessageGrid();
     private readonly HfVirtualGrid<ContactRow> _contactRows;
     private readonly HfVirtualGrid<Js8BandDecode> _bandRows = new(row => (row.Time, row.Dial, row.Offset, row.Speed, row.Directed),
         ("Time", row => row.Time.ToLocalTime().ToString("HH:mm:ss")),
@@ -114,7 +115,7 @@ internal sealed class HfJs8View : UserControl
         layout.Controls.Add(_status, 0, 1);
         layout.Controls.Add(_waterfall, 0, 2);
         _tabs.Name = "hfLinkJs8Tabs";
-        _tabs.TabPages.AddRange([_inbox, _public, _band, _contacts, _history]);
+        _tabs.TabPages.AddRange([_inbox, _public, _band, _contacts]);
         if (phy is not null)
         {
             _lab = new Js8PhyLab(phy, _settings.Station);
@@ -216,7 +217,6 @@ internal sealed class HfJs8View : UserControl
             split.Controls.Add(_contactMap, 1, 0);
             _contacts.Controls.Add(split);
         }
-        AddGrid(_history, _historyRows, Row(DeleteButton(_historyRows)));
         _send = Button("Send direct…", () => SendAsync(publicChat: false));
         _broadcast = Button("Broadcast…", () => SendAsync(publicChat: true));
         _broadcast.Name = "hfLinkSendBroadcast";
@@ -241,7 +241,7 @@ internal sealed class HfJs8View : UserControl
         SendOnEnter(_broadcastDraft, _broadcast);
         HfLinkTheme.Apply(this);
         SetStatus(_connectAllowed ? "Configure your HF station in Settings." : "JS8Call connection is disabled in this test or preview.");
-        MarkRowsDirty(_inbox, _public, _history, _contacts, _band);
+        MarkRowsDirty(_inbox, _public, _contacts, _band);
         SetActions();
     }
 
@@ -682,7 +682,8 @@ internal sealed class HfJs8View : UserControl
             SetActions();
             SetStatus("Broadcast repeat stopped while editing station settings.");
         }
-        using var dialog = new HfJs8SettingsDialog(_settings);
+        using var dialog = new HfJs8SettingsDialog(_settings,
+            _store.Messages(1, LegacyFormats).Count > 0 ? ShowLegacyHistory : null);
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         if (_sending || _activity.Text == "TX active") { SetStatus("Wait for transmission to finish before changing HFLink settings."); return; }
         await StopAsync();
@@ -836,12 +837,7 @@ internal sealed class HfJs8View : UserControl
 
     private void SetStatus(string text) { if (!IsDisposed) _status.Text = text; }
 
-    private TabPage MessageTab(HfMessageFormat format) => format switch
-    {
-        HfMessageFormat.Js8Public => _public,
-        HfMessageFormat.Js8Direct or HfMessageFormat.Js8Relay => _inbox,
-        _ => _history
-    };
+    private TabPage MessageTab(HfMessageFormat format) => format == HfMessageFormat.Js8Public ? _public : _inbox;
 
     private void MarkRowsDirty(params TabPage[] tabs)
     {
@@ -857,8 +853,6 @@ internal sealed class HfJs8View : UserControl
         {
             if (tab == _inbox) _inboxRows.SetItems(_store.Messages(-1, [HfMessageFormat.Js8Direct, HfMessageFormat.Js8Relay]));
             else if (tab == _public) _publicRows.SetItems(_store.Messages(-1, [HfMessageFormat.Js8Public]));
-            else if (tab == _history) _historyRows.SetItems(_store.Messages(-1,
-                [HfMessageFormat.HfLink, HfMessageFormat.MercuryChat, HfMessageFormat.MercuryBroadcast]));
             else if (tab == _band) _bandRows.SetItems(Js8BandTransmissions.Assemble(_store.LoadJs8BandActivity(_bandRowsToShow)));
             else if (tab == _contacts) RefreshContactRows();
         }
@@ -894,12 +888,12 @@ internal sealed class HfJs8View : UserControl
         ("Status", message => message.Status == HfStatus.Submitted ? "Submitted to JS8Call" :
             message.Simulated ? $"Simulation · {message.Status}" : message.Status.ToString()), ("Message", message => message.Text));
 
-    private static void AddGrid(TabPage tab, DataGridView grid, Control? actions = null)
+    private static void AddGrid(Control container, DataGridView grid, Control? actions = null)
     {
-        tab.Controls.Add(grid);
+        container.Controls.Add(grid);
         if (actions is null) return;
         actions.Dock = DockStyle.Bottom;
-        tab.Controls.Add(actions);
+        container.Controls.Add(actions);
     }
 
     private static FlowLayoutPanel Row(params Control[] controls)
@@ -909,15 +903,31 @@ internal sealed class HfJs8View : UserControl
         return row;
     }
 
-    private Button DeleteButton(HfVirtualGrid<HfMessage> grid) => Button("Delete message…", () =>
+    private void ShowLegacyHistory(IWin32Window owner)
+    {
+        using var archive = new Form { Text = "Legacy HFLink message archive", StartPosition = FormStartPosition.CenterParent,
+            ClientSize = new Size(850, 420), MinimumSize = new Size(560, 300), Font = Font };
+        var grid = MessageGrid();
+        void LoadRows() => grid.SetItems(_store.Messages(-1, LegacyFormats));
+        LoadRows();
+        AddGrid(archive, grid, Row(DeleteButton(grid, archive, LoadRows)));
+        HfLinkTheme.Apply(archive);
+        archive.ShowDialog(owner);
+    }
+
+    private Button DeleteButton(HfVirtualGrid<HfMessage> grid, IWin32Window? owner = null, Action? refresh = null) => Button("Delete message…", () =>
     {
         if (grid.SelectedItem is { } message &&
-            MessageBox.Show(this, "Delete this message from HFLink on this PC?", "Delete HFLink message",
+            MessageBox.Show(owner ?? this, "Delete this message from HFLink on this PC?", "Delete HFLink message",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
         {
             _store.DeleteMessage(message);
-            MarkRowsDirty(MessageTab(message.Format));
-            RefreshVisibleRows();
+            if (refresh is not null) refresh();
+            else
+            {
+                MarkRowsDirty(MessageTab(message.Format));
+                RefreshVisibleRows();
+            }
         }
         return Task.CompletedTask;
     });

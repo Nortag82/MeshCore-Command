@@ -1078,8 +1078,8 @@ internal sealed class PreviewWindow : Form
     {
         bool nativeDecoder = Js8PhyLab.Executable() is not null;
         string[] expectedTabs = nativeDecoder
-            ? ["Inbox", "Public", "Band activity", "Contacts", "Earlier HFLink history", "HF Lab"]
-            : ["Inbox", "Public", "Band activity", "Contacts", "Earlier HFLink history"];
+            ? ["Inbox", "Public", "Band activity", "Contacts", "HF Lab"]
+            : ["Inbox", "Public", "Band activity", "Contacts"];
         if (nativeDecoder != (view.Controls.Find("hfLinkNativeReceiver", true).SingleOrDefault() is Js8PhyLab) ||
             view.Controls.Find("hfLinkRepeatBroadcast", true).SingleOrDefault() is not Button repeatBroadcast ||
             repeatBroadcast.Enabled ||
@@ -1103,6 +1103,11 @@ internal sealed class PreviewWindow : Form
         var audioSettings = new Js8LinkSettings(Station: new("M0ABC", "IO91", endpoint, endpoint, "VOX", "", .2m, 0, 1500, false,
             TxAudioAttenuationDb: 24));
         string profile = Path.Combine(dataDirectory, "synthetic-js8.ini");
+        using (var settingsDialog = new HfJs8SettingsDialog(audioSettings))
+        {
+            if (settingsDialog.Controls.Find("hfLinkTxAudioLevel", true).SingleOrDefault() is not TrackBar { Value: 21 } slider ||
+                slider.Parent?.Parent is not TableLayoutPanel table || table.GetRow(slider.Parent) != 0) return false;
+        }
         Js8ManagedModem.WriteProfile(profile, audioSettings, 2442);
         if (!File.ReadAllLines(profile).Contains("OutAttenuation=240")) return false;
         using var heard = JsonDocument.Parse("""{"OFFSET":1039,"DIAL":14078000,"SNR":-17,"UTC":1769740328005,"FROM":"M0ABC","TO":"G1XYZ","CMD":" MSG","TEXT":"G1XYZ MSG HEARD ON BAND ♢"}""");

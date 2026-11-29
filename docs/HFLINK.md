@@ -18,7 +18,7 @@ The official engine can also be installed from the [JS8Call downloads page](http
 - Tick **Command contact** in a callsign’s row when you know they use MeshCore Command. Leave it unticked for a JS8Call contact. HFLink saves the choice with the callsign. Current messages still use standard JS8, including messages to Command contacts.
 - **Submitted to JS8Call** means HFLink handed the message to the modem. Use JS8Call to see transmit progress.
 - **Delete message…** removes the selected entry from local HFLink history after confirmation. Manage the standalone JS8Call inbox in JS8Call.
-- **Earlier HFLink history** shows messages saved by previous Mercury-based builds.
+- If this PC has old Mercury or original HFLink messages, open **Settings → Legacy message archive…** to view them.
 
 ## Public
 
@@ -34,7 +34,7 @@ HFLink keeps Inbox, Public and Band activity history on this PC. **Show earlier 
 
 ## TX audio level
 
-Open **HFLink → Settings → TX audio level**. Move left to reduce the output sent to the radio, or right to increase it. **0 dB** is full modem audio. Command applies the saved level when it restarts the managed modem. The slider controls audio drive and does not read the radio’s ALC meter.
+The **TX audio level** slider is at the top of **HFLink → Settings**. Move left to reduce the output sent to the radio, or right to increase it. **0 dB** is full modem audio. Command applies the saved level when it restarts the managed modem. The slider controls audio drive and does not read the radio’s ALC meter.
 
 ## Dial frequency
 
