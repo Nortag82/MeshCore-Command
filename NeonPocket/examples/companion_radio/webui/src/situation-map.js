@@ -19,13 +19,13 @@ export function decodeSituation(text){
 }
 export function encodeSituation(item){const rev=item.revision.toString(36);const text=item.deleted?`SD:${item.id}:${rev}`:`S2:${item.id}:${rev}:${Math.round(item.lat*100000).toString(36)}:${Math.round(item.lon*100000).toString(36)}:${encodeSymbol(item.symbol??0,!!item.forwarded).toString(36)}:${b64(item.name)}:${b64(item.note||'')}`;if(enc.encode(text).length>74)throw Error('Name and note are too long together for one secure packet; shorten them.');decodeSituation(text);return text;}
 export function createSituationMap({state,secureComs,hex,getGroups=()=>[],onMarkerReceived=()=>{},onNavigate=()=>{}}){
- const $=id=>document.getElementById(id);let map,layer,tiles,contactLayer,selected='',selectedArea='',node='',items=[],areas=[],pendingAreas={},areaDrawing=false,markerPlacement=false,areaPoints=[],areaDrawLayer,busy=false,contextMenu,batchCancel=false,activeWait=null,batchItems=[],moveMode=false,moveMarker=null,offlineFormat='',offlineMaxZoom=15,areaMode=false,areaStart=null,areaBounds=null,areaBox=null,downloadPolling=false,queue=[],queuePaused=false,queueRunning=false;
+ const $=id=>document.getElementById(id);let map,layer,tiles,contactLayer,selected='',selectedArea='',node='',items=[],areas=[],pendingAreas={},areaDrawing=false,markerPlacement=false,areaPoints=[],areaDrawLayer,busy=false,contextMenu,batchCancel=false,activeWait=null,batchItems=[],moveMode=false,moveMarker=null,offlineFormat='',offlineMaxZoom=15,areaMode=false,areaStart=null,areaBounds=null,areaBox=null,downloadPolling=false,queue=[],queuePaused=false,activeQueueEntry=null,queueRenderSignature='';
  function renderContactLayer(){const control=$('mobile-map-contacts');if(!map||!control)return;if(!contactLayer)contactLayer=L.layerGroup().addTo(map);contactLayer.clearLayers();if(control.getAttribute('aria-pressed')!=='true')return;for(const c of state.contacts){if(!Number.isFinite(c.advLat)||!Number.isFinite(c.advLon))continue;const lat=c.advLat/1e6,lon=c.advLon/1e6;if((!lat&&!lon)||Math.abs(lat)>90||Math.abs(lon)>180)continue;const label=document.createElement('span');label.textContent=(c.advName||'Unnamed contact')+' · last advertised location';L.circleMarker([lat,lon],{radius:7,color:'#fff',weight:2,fillColor:'#2e9fff',fillOpacity:.95}).bindTooltip(label).addTo(contactLayer)}}
  window.addEventListener('mcc-map-contacts-change',renderContactLayer);
  window.addEventListener('mcc-contacts-updated',renderContactLayer);
  const owner=()=>state.self?.publicKey?hex(state.self.publicKey):'';
  function status(v){$('situation-status').textContent=v}
- function load(){const n=owner();if(n===node)return;if(node)stopNavigation();if(areaDrawing)clearAreaDrawing();for(const input of $('situation-recipients').querySelectorAll('input'))input.checked=false;$('situation-peer').value='';$('situation-group').value='';node=n;selected='';selectedArea='';items=[];areas=[];pendingAreas={};queue=[];queuePaused=false;if(!keyOk(n))return;try{const q=JSON.parse(localStorage.getItem(`meshcore-situation-queue-v1:${node}`)||'{}');queue=Array.isArray(q.entries)?q.entries.filter(x=>x&&['marker','area'].includes(x.type)&&keyOk(x.peer)&&/^[0-9a-f]{12}$/.test(x.id)):[];queuePaused=!!q.paused}catch{status('Saved sharing queue could not be read.')}try{const saved=JSON.parse(localStorage.getItem(`meshcore-situation-area-parts-v1:${node}`)||'{}');if(saved&&typeof saved==='object'&&!Array.isArray(saved))pendingAreas=saved}catch{status('Saved area fragments could not be read.')}try{const saved=JSON.parse(localStorage.getItem(`meshcore-situation-areas-v1:${node}`)||'[]');if(!Array.isArray(saved))throw Error();areas=saved.filter(v=>{try{if(!v||!keyOk(v.owner)||(v.peer!==''&&!keyOk(v.peer)))return false;encodeArea(v);return true}catch{return false}})}catch{status('Saved areas could not be read.')}try{const x=JSON.parse(localStorage.getItem(`meshcore-situation-v1:${node}`)||'[]');if(Array.isArray(x)){items=x.filter(v=>v&&keyOk(v.owner)&&(v.peer===''||keyOk(v.peer))&&/^[0-9a-f]{12}$/.test(v.id));const latest=new Map();for(const item of items.filter(v=>v.owner===node)){const prev=latest.get(item.id);if(!item.forwarded&&(!prev||item.revision>prev.revision))latest.set(item.id,item)}for(const item of latest.values())if(!items.some(v=>v.owner===node&&v.peer===''&&v.id===item.id))items.push({...item,peer:'',status:'saved locally',ackRevision:0});}}catch{status('Saved map data could not be read.')}}
+ function load(){const n=owner();if(n===node)return;if(node)stopNavigation();if(areaDrawing)clearAreaDrawing();for(const input of $('situation-recipients').querySelectorAll('input'))input.checked=false;$('situation-peer').value='';$('situation-group').value='';node=n;selected='';selectedArea='';items=[];areas=[];pendingAreas={};queue=[];queuePaused=false;$('situation-queue-feedback').textContent='';if(!keyOk(n))return;try{const q=JSON.parse(localStorage.getItem(`meshcore-situation-queue-v1:${node}`)||'{}');queue=Array.isArray(q.entries)?q.entries.filter(x=>x&&['marker','area'].includes(x.type)&&keyOk(x.peer)&&/^[0-9a-f]{12}$/.test(x.id)):[];queuePaused=!!q.paused}catch{status('Saved sharing queue could not be read.')}try{const saved=JSON.parse(localStorage.getItem(`meshcore-situation-area-parts-v1:${node}`)||'{}');if(saved&&typeof saved==='object'&&!Array.isArray(saved))pendingAreas=saved}catch{status('Saved area fragments could not be read.')}try{const saved=JSON.parse(localStorage.getItem(`meshcore-situation-areas-v1:${node}`)||'[]');if(!Array.isArray(saved))throw Error();areas=saved.filter(v=>{try{if(!v||!keyOk(v.owner)||(v.peer!==''&&!keyOk(v.peer)))return false;encodeArea(v);return true}catch{return false}})}catch{status('Saved areas could not be read.')}try{const x=JSON.parse(localStorage.getItem(`meshcore-situation-v1:${node}`)||'[]');if(Array.isArray(x)){items=x.filter(v=>v&&keyOk(v.owner)&&(v.peer===''||keyOk(v.peer))&&/^[0-9a-f]{12}$/.test(v.id));const latest=new Map();for(const item of items.filter(v=>v.owner===node)){const prev=latest.get(item.id);if(!item.forwarded&&(!prev||item.revision>prev.revision))latest.set(item.id,item)}for(const item of latest.values())if(!items.some(v=>v.owner===node&&v.peer===''&&v.id===item.id))items.push({...item,peer:'',status:'saved locally',ackRevision:0});}}catch{status('Saved map data could not be read.')}}
  function persist(){if(!node)throw Error('Connect a radio first.');localStorage.setItem(`meshcore-situation-v1:${node}`,JSON.stringify(items));}
  function persistAreaParts(){if(!node)throw Error('Connect a radio first.');localStorage.setItem(`meshcore-situation-area-parts-v1:${node}`,JSON.stringify(pendingAreas))}
  function persistAreas(){if(!node)throw Error('Connect a radio first.');localStorage.setItem(`meshcore-situation-areas-v1:${node}`,JSON.stringify(areas))}
@@ -137,18 +137,19 @@ export function createSituationMap({state,secureComs,hex,getGroups=()=>[],onMark
  $('situation-delete').onclick=()=>run(async()=>{const item=picked();if(!item||item.deleted)throw Error('Select one of your markers first.');const group=items.filter(x=>x.owner===node&&x.id===item.id),revision=Math.max(Date.now(),...group.map(x=>x.revision+1));for(const x of group)Object.assign(x,{revision,deleted:true,status:'saved locally',ackRevision:0});persist();render();const targets=group.filter(x=>keyOk(x.peer));if(targets.length)await sendAll(targets);else status('Marker deleted locally.');});
  $('situation-resend').onclick=()=>run(async()=>{const item=picked();if(!item)throw Error('Select one of your markers first.');await sendAll(items.filter(x=>x.owner===node&&x.id===item.id&&keyOk(x.peer)&&x.revision===item.revision&&x.ackRevision!==x.revision))});
  function waitForAck(item,part=null){let start;const promise=new Promise(resolve=>{let timer;const key=`${item.peer}:${item.id}:${item.revision}${part===null?'':`:part:${part}`}`;const finish=confirmed=>{if(activeWait?.key!==key)return;clearTimeout(timer);activeWait=null;resolve(confirmed)};activeWait={key,finish};start=()=>{if(activeWait?.key===key)timer=setTimeout(()=>finish(false),30000)};if(batchCancel)finish(false)});return {promise,start}}
- async function sendFragmentedArea(item,packets){
+ async function sendFragmentedArea(item,packets,canSend=()=>!batchCancel){
   const ownerAtStart=node,radioOwner=owner(),confirmed=()=>areas.some(x=>x.owner===ownerAtStart&&x.peer===item.peer&&x.id===item.id&&x.revision===item.revision&&x.ackRevision===item.revision);if(ownerAtStart!==radioOwner)throw Error('Radio changed.');
   for(let index=0;index<packets.length;index++){
-   let received=false;for(let attempt=1;attempt<=2&&!batchCancel;attempt++){
+   let received=false;for(let attempt=1;attempt<=2&&canSend();attempt++){
     if(!state.connected||node!==ownerAtStart||owner()!==ownerAtStart)throw Error('Radio disconnected.');
     areaStatus(`Sending area: packet ${index+1} of ${packets.length}, attempt ${attempt} of 2…`);
-    const pending=waitForAck(item,index);try{await secureComs.sendObject(item.peer,packets[index]);pending.start()}catch(error){if(activeWait)activeWait.finish(false);await pending.promise;throw error}
+    const pending=waitForAck(item,index);try{await secureComs.sendObject(item.peer,packets[index],null,canSend);pending.start()}catch(error){if(activeWait)activeWait.finish(false);await pending.promise;throw error}
     if(await pending.promise){if(confirmed())return true;received=true;break}
    }
    if(!received)return false;
   }
   if(confirmed())return true;
+  if(!canSend())return false;
   const complete=waitForAck(item);if(confirmed()){if(activeWait)activeWait.finish(true)}else complete.start();return await complete.promise;
  }
 
@@ -170,32 +171,87 @@ export function createSituationMap({state,secureComs,hex,getGroups=()=>[],onMark
   }
   try{persist();persistAreas();saveQueue()}catch(error){queuePaused=true;try{saveQueue()}catch{}renderQueue();throw Error('Could not save the sharing queue. It has been paused; check local storage before resuming.')}renderQueue();if(map)render();kickQueue();return added;
  }
+ function removeQueueEntry(ownerKey,key,revision){
+  load();
+  if(node!==ownerKey)return;
+  const entry=queue.find(item=>queueKey(item)===key&&item.revision===revision);
+  if(!entry)return;
+  const feedback=$('situation-queue-feedback');
+  const previous=queue;
+  queue=queue.filter(item=>item!==entry);
+  try{saveQueue()}catch{
+   queue=previous;
+   feedback.textContent='Could not save the queue. The update is still queued.';
+   return;
+  }
+  if(activeQueueEntry===entry&&activeWait)activeWait.finish(false);
+  renderQueue();
+  feedback.textContent='Update removed from the sharing queue.';
+ }
+
  function renderQueue(){
   const statusBox=$('situation-bulk-status'),button=$('situation-stop-picture'),log=$('situation-bulk-log');
-  button.disabled=!queue.length;button.textContent=queuePaused?'Resume queue':'Pause queue';
-  if(!queue.length){statusBox.textContent='Sharing queue empty. Send picture shares new or changed objects.';log.replaceChildren();return}
+  button.disabled=!queue.length&&!queuePaused;button.textContent=queuePaused?'Resume queue':'Pause queue';
+  if(!queue.length){
+   statusBox.textContent=queuePaused?'Sharing is paused. The queue is empty.':'Sharing queue empty. Send picture shares new or changed objects.';
+   if(log.firstChild)log.replaceChildren();
+   queueRenderSignature='';
+   return;
+  }
   const waiting=queue.filter(x=>Number(x.next)>Date.now()).length;
   const verified=new Set(secureComs.verifiedContacts().map(c=>hex(c.publicKey))),unverified=queue.filter(x=>!verified.has(x.peer)).length;
   statusBox.textContent=queuePaused?`Sharing paused · ${queue.length} item(s) waiting.`:!state.connected?`Radio disconnected · ${queue.length} item(s) waiting for reconnection.`:`${queue.length} item(s) in sharing queue${waiting?` · ${waiting} waiting to retry`:''}${unverified?` · ${unverified} need contact verification`:''}.`;
-  log.replaceChildren();for(const entry of queue){const collection=entry.type==='area'?areas:items,item=collection.find(x=>x.owner===node&&x.peer===entry.peer&&x.id===entry.id),c=state.contacts.find(x=>hex(x.publicKey)===entry.peer),line=document.createElement('div');line.textContent=`${item?.status==='sending'?'… Sending':entry.next>Date.now()?'↻ Retry scheduled':'○ Queued'} · ${c?.advName||entry.peer.slice(0,8)} · ${item?.deleted?'Deleted · ':''}${item?.name||entry.id}`;log.append(line)}
+  const now=Date.now();
+  const rows=queue.map(entry=>{
+   const collection=entry.type==='area'?areas:items;
+   const item=collection.find(x=>x.owner===node&&x.peer===entry.peer&&x.id===entry.id);
+   const contact=state.contacts.find(x=>hex(x.publicKey)===entry.peer);
+   return {
+    key:queueKey(entry), revision:entry.revision,
+    contact:contact?.advName||entry.peer.slice(0,8),
+    title:`${item?.deleted?'Deleted · ':''}${item?.name||entry.id}`,
+    status:entry===activeQueueEntry?'… Sending':entry.next>now?'↻ Retry scheduled':'○ Queued'
+   };
+  });
+  const ownerKey=node,signature=JSON.stringify([ownerKey,rows]);
+  if(signature===queueRenderSignature)return;
+  queueRenderSignature=signature;
+  log.replaceChildren(...rows.map(row=>{
+   const line=document.createElement('div'),description=document.createElement('span'),remove=document.createElement('button');
+   line.className='situation-queue-entry';
+   description.textContent=`${row.status} · ${row.contact} · ${row.title}`;
+   remove.type='button';
+   remove.className='secondary-button';
+   remove.textContent='Remove from queue';
+   remove.setAttribute('aria-label',`Remove ${row.title} for ${row.contact} from the sharing queue`);
+   remove.onclick=()=>{
+    if(confirm(`Remove “${row.title}” for ${row.contact} from the sharing queue? A packet handed to the radio may still arrive. Sending the picture again can requeue this update.`)){
+     removeQueueEntry(ownerKey,row.key,row.revision);
+    }
+   };
+   line.append(description,remove);
+   return line;
+  }));
  }
  async function pumpQueue(){
-  load();if(queueRunning||busy||queuePaused||!state.connected||!keyOk(node))return;const now=Date.now(),verified=new Set(secureComs.verifiedContacts().map(c=>hex(c.publicKey)));
+  load();if(activeQueueEntry||busy||queuePaused||!state.connected||!keyOk(node))return;const now=Date.now(),verified=new Set(secureComs.verifiedContacts().map(c=>hex(c.publicKey)));
   const entry=queue.find(x=>(!x.next||x.next<=now)&&verified.has(x.peer));if(!entry){renderQueue();return}
   const ownerAtStart=node,collection=entry.type==='area'?areas:items,item=collection.find(x=>x.owner===node&&x.peer===entry.peer&&x.id===entry.id);
   if(!item){queue=queue.filter(x=>x!==entry);saveQueue();renderQueue();return}
   if(item.revision!==entry.revision){entry.revision=item.revision;entry.attempt=0;entry.next=0;saveQueue()}
   if(item.ackRevision===entry.revision){queue=queue.filter(x=>x!==entry);saveQueue();renderQueue();return}
-  const snapshot={...item},revision=entry.revision;queueRunning=true;busy=true;batchCancel=false;item.status='sending';renderQueue();
+  const snapshot={...item},revision=entry.revision;
+  const canSend=()=>!batchCancel&&node===ownerAtStart&&owner()===ownerAtStart&&queue.includes(entry)&&entry.revision===revision;
+  activeQueueEntry=entry;busy=true;batchCancel=false;item.status='sending';renderQueue();
   let success=false;
   try{
    if(entry.type==='area')persistAreas();else persist();
-   if(entry.type==='area'&&encodeAreaPackets(snapshot).length>1)success=await sendFragmentedArea(snapshot,encodeAreaPackets(snapshot));
-   else{const pending=waitForAck(snapshot);try{await secureComs.sendObject(entry.peer,entry.type==='area'?encodeAreaPackets(snapshot)[0]:encodeSituation(snapshot));pending.start()}catch(error){if(activeWait)activeWait.finish(false);await pending.promise;throw error}success=await pending.promise}
+   if(entry.type==='area'&&encodeAreaPackets(snapshot).length>1)success=await sendFragmentedArea(snapshot,encodeAreaPackets(snapshot),canSend);
+   else{const pending=waitForAck(snapshot);try{await secureComs.sendObject(entry.peer,entry.type==='area'?encodeAreaPackets(snapshot)[0]:encodeSituation(snapshot),null,canSend);pending.start()}catch(error){if(activeWait)activeWait.finish(false);await pending.promise;throw error}success=await pending.promise}
   }catch{}finally{
-   if(activeWait)activeWait.finish(false);busy=false;queueRunning=false;
+   if(activeWait)activeWait.finish(false);busy=false;activeQueueEntry=null;
    if(node===ownerAtStart&&owner()===ownerAtStart){
-    const current=collection.find(x=>x.owner===node&&x.peer===entry.peer&&x.id===entry.id),queued=queue.find(x=>queueKey(x)===queueKey(entry));
+    const current=collection.find(x=>x.owner===node&&x.peer===entry.peer&&x.id===entry.id),queued=queue.includes(entry)?entry:null;
     if(queued&&current&&queued.revision===revision&&current.revision===revision){
      if(success||current.ackRevision===revision){current.status='confirmed by app';queue=queue.filter(x=>x!==queued)}
      else if(!queuePaused){queued.attempt=(queued.attempt||0)+1;queued.next=Date.now()+Math.min(900000,15000*2**Math.min(queued.attempt-1,6));current.status='waiting to retry'}else current.status='paused';
