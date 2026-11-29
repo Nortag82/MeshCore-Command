@@ -30,7 +30,7 @@ If the native decoder is available, open **HF Lab** in HFLink to decode a WAV or
 
 **Chat** shows saved public broadcasts and recent transmissions heard on the band. It joins live frames marked by the modem and shows gaps when pieces are missing. Select **Hide heartbeats** to filter heartbeat traffic or **Search** to find keywords in saved Chat. **Inbox**, at the right, shows messages addressed to you.
 
-Set **Heartbeat interval** in **HFLink → Settings** and choose **Chat → Start heartbeat…** to send a standard JS8 heartbeat with your callsign and four-character Maidenhead locator. The first attempt is after one interval. Busy intervals are skipped. **Stop heartbeat** ends the schedule. Starting Command leaves it off.
+Set **Heartbeat interval** in **HFLink → Settings** and choose **Start heartbeat…** on the HFLink toolbar to schedule a standard JS8 heartbeat with your callsign and four-character Maidenhead locator. The first attempt is after one interval, and busy intervals are skipped. **Stop heartbeat** ends the schedule. Starting Command leaves it off. Select **HB Now** on the toolbar to submit one heartbeat when the modem is idle. JS8Call handles transmission timing and the repeat schedule keeps its current setting.
 
 HFLink keeps Inbox and Chat history on this PC. **Show earlier activity** loads another page of band decodes. Direct and public drafts are restored after you leave and reopen HFLink.
 

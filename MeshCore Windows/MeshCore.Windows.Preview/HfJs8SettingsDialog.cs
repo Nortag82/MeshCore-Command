@@ -73,7 +73,7 @@ internal sealed class HfJs8SettingsDialog : Form
             control.AccessibleName = caption;
             layout.Controls.Add(control, 1, row);
         }
-        var note = new Label { Text = "Leave CAT port blank for manual tuning. Set USB mode on the radio.\nStart or stop repeating broadcasts and heartbeats from the Chat tab.", AutoSize = true, Margin = new Padding(3, 8, 3, 4) };
+        var note = new Label { Text = "Leave CAT port blank for manual tuning. Set USB mode on the radio.\nStart repeating broadcasts from Chat. Heartbeat controls are on the HFLink toolbar.", AutoSize = true, Margin = new Padding(3, 8, 3, 4) };
         layout.Controls.Add(note);
         layout.SetColumnSpan(note, 2);
         var save = new HfLinkTheme.ActionButton { Text = "Save and start modem", AutoSize = true };
