@@ -676,7 +676,7 @@ internal sealed class PreviewWindow : Form
                                     {
                                         await _web.CoreWebView2.ExecuteScriptAsync(openHfLink);
                                         for (int attempt = 0; attempt < 50 && !view.Visible; attempt++) await Task.Delay(100);
-                                        if (_hfLinkView != view || !view.Visible || !await CheckJs8HfLinkAsync(view))
+                                        if (_hfLinkView != view || !view.Visible || !await CheckJs8HfLinkAsync(view, _hfLinkTestDirectory!))
                                             Environment.ExitCode = 1;
                                         await ReturnToRadioAsync();
                                     }
@@ -1074,14 +1074,13 @@ internal sealed class PreviewWindow : Form
         _hfLinkView!.SelectMessage(message, clearFilter: true);
     }
 
-    private static async Task<bool> CheckJs8HfLinkAsync(HfJs8View view)
+    private static async Task<bool> CheckJs8HfLinkAsync(HfJs8View view, string dataDirectory)
     {
         bool nativeDecoder = Js8PhyLab.Executable() is not null;
         string[] expectedTabs = nativeDecoder
             ? ["Inbox", "Public", "Band activity", "Contacts", "Earlier HFLink history", "HF Lab"]
             : ["Inbox", "Public", "Band activity", "Contacts", "Earlier HFLink history"];
         if (nativeDecoder != (view.Controls.Find("hfLinkNativeReceiver", true).SingleOrDefault() is Js8PhyLab) ||
-            view.Controls.Find("hfLinkCommandContact", true).SingleOrDefault() is not CheckBox commandContact ||
             view.Controls.Find("hfLinkRepeatBroadcast", true).SingleOrDefault() is not Button repeatBroadcast ||
             repeatBroadcast.Enabled ||
             view.Controls.Find("hfLinkJs8Settings", true).SingleOrDefault() is not Button ||
@@ -1112,14 +1111,13 @@ internal sealed class PreviewWindow : Form
             {"M0ABC":{"GRID":"IO91","SNR":-16},"G1XYZ":{"GRID":"IO86","SNR":-12},"VK2ABC":{"GRID":"QF46","SNR":-12},"G3XYZ":{"SNR":-18}}
             """);
         view.HandleApiMessage(new("RX.CALL_ACTIVITY", "", stations.RootElement));
-        bool heardContact = commandContact.Visible && commandContact.Enabled && !commandContact.Checked;
-        bool mapWorks = await CheckHfContactsMapAsync(view);
+        bool mapWorks = await CheckHfContactsMapAsync(view, dataDirectory);
         tabs.SelectedIndex = 0;
-        return separate && hearsBand && heardContact && mapWorks && band.VirtualMode &&
+        return separate && hearsBand && mapWorks && band.VirtualMode &&
             !broadcast.Visible && direct.Visible && direct.Text == "DIRECT DRAFT";
     }
 
-    private static async Task<bool> CheckHfContactsMapAsync(HfJs8View view)
+    private static async Task<bool> CheckHfContactsMapAsync(HfJs8View view, string dataDirectory)
     {
         if (view.Controls.Find("hfLinkContacts", true).SingleOrDefault() is not DataGridView list || !list.VirtualMode ||
             view.Controls.Find("hfLinkShowAllContacts", true).SingleOrDefault() is not Button showAll ||
@@ -1142,6 +1140,15 @@ internal sealed class PreviewWindow : Form
             !await WaitForAsync("document.getElementById('status')?.textContent.includes('Offline world map') && !!document.querySelector('.leaflet-hfWorld-pane canvas')")) return false;
 
         var target = list.Rows.Cast<DataGridViewRow>().Single(row => (string?)row.Cells[0].Value == "G1XYZ");
+        var australian = list.Rows.Cast<DataGridViewRow>().Single(row => (string?)row.Cells[0].Value == "VK2ABC");
+        if (list.Columns["hfLinkCommandContact"] is not DataGridViewCheckBoxColumn { ReadOnly: false } command ||
+            target.Cells[command.Index].Value is not false || australian.Cells[command.Index].Value is not false) return false;
+        target.Cells[command.Index].Value = true;
+        var preference = new HfLink(Path.Combine(dataDirectory, "hflink-native.sqlite3"));
+        if (target.Cells[command.Index].Value is not true || australian.Cells[command.Index].Value is not false ||
+            !preference.Js8CommandContacts().SetEquals(["G1XYZ"])) return false;
+        target.Cells[command.Index].Value = false;
+        if (preference.Js8CommandContacts().Count != 0) return false;
         if (ReferenceEquals(list.CurrentCell, target.Cells[0]))
             list.CurrentCell = list.Rows.Cast<DataGridViewRow>().First(row => row != target).Cells[0];
         list.CurrentCell = target.Cells[0];
@@ -1149,7 +1156,25 @@ internal sealed class PreviewWindow : Form
             return false;
 
         if (!await WaitForAsync("[...document.querySelectorAll('.hf-country-label')].some(label => label.textContent === 'Scotland')")) return false;
-        list.CurrentCell = list.Rows.Cast<DataGridViewRow>().Single(row => (string?)row.Cells[0].Value == "VK2ABC").Cells[0];
+        if (map.CoreWebView2 is not { } web) return false;
+        const string onlineTileFilter = "https://tile.openstreetmap.org/*";
+        int tileRequests = 0;
+        web.AddWebResourceRequestedFilter(onlineTileFilter, CoreWebView2WebResourceContext.Image, CoreWebView2WebResourceRequestSourceKinds.All);
+        web.WebResourceRequested += (_, args) =>
+        {
+            if (!args.Request.Uri.StartsWith("https://tile.openstreetmap.org/", StringComparison.Ordinal)) return;
+            tileRequests++;
+            args.Response = web.Environment.CreateWebResourceResponse(null, 503, "Test map provider unavailable", "");
+        };
+        const string switchMap = "document.getElementById('basemap-toggle').click()";
+        if (tileRequests != 0) return false;
+        await web.ExecuteScriptAsync(switchMap);
+        if (!await WaitForAsync("document.getElementById('basemap-toggle').textContent==='Offline map' && document.getElementById('status').textContent.includes('online tiles are unavailable') && document.getElementById('position').textContent.includes('G1XYZ · IO86 · Scotland')") ||
+            tileRequests == 0) return false;
+        await web.ExecuteScriptAsync(switchMap);
+        if (!await WaitForAsync("document.getElementById('basemap-toggle').textContent==='Online map' && document.getElementById('status').textContent==='Offline world map' && !document.querySelector('img[src^=\"https://tile.openstreetmap.org/\"]')")) return false;
+
+        list.CurrentCell = australian.Cells[0];
         if (!await WaitForAsync("document.getElementById('position')?.textContent.includes('VK2ABC · QF46 · Australia')")) return false;
         list.CurrentCell = list.Rows.Cast<DataGridViewRow>().Single(row => (string?)row.Cells[0].Value == "G3XYZ").Cells[0];
         if (!await WaitForAsync("document.getElementById('position')?.textContent.includes('G3XYZ · no Maidenhead locator')")) return false;

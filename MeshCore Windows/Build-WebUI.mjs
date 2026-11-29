@@ -37,11 +37,15 @@ const mapJs = await esbuild.build({
   bundle: true, write: false, format: 'esm', platform: 'browser', target: 'chrome100', minify: true,
 });
 const leafletCss = await readFile(join(web, 'node_modules/leaflet/dist/leaflet.css'), 'utf8');
-await writeFile(join(output, 'hflink-contacts-map.html'), `<!doctype html><html lang="en"><meta charset="utf-8">
+await writeFile(join(output, 'hflink-contacts-map.html'), `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="referrer" content="strict-origin-when-cross-origin">
 <title>HFLink contact map</title><style>${leafletCss}
 html,body{height:100%;margin:0;background:#0b1218;color:#e8f2fa;font:14px Segoe UI,sans-serif}
 body{display:flex;flex-direction:column}#map{flex:1;min-height:0;background:#14232e}#status,#position{margin:0;padding:4px 10px}#status{color:#a7bac9;font-size:12px}
+.map-source{display:flex;align-items:center;gap:6px;padding:2px 10px 5px}
+.map-source #status{padding:0;flex:1}
+#basemap-toggle{padding:5px 10px;border:1px solid #557180;border-radius:5px;background:#182b38;color:#e8f2fa;font:inherit;cursor:pointer}
+#basemap-toggle:focus-visible{outline:2px solid #8ecbed;outline-offset:2px}
 .hf-country-label span{display:block;width:max-content;color:#f0f5f6;font:600 11px/1.2 Segoe UI,sans-serif;text-shadow:0 1px 2px #101a23,0 0 3px #101a23;transform:translate(-50%,-50%)}
-</style><p id="position" role="status">No HF contacts heard yet</p><p id="status"></p><div id="map" aria-label="HFLink contacts map"></div>
+</style><p id="position" role="status">No HF contacts heard yet</p><div class="map-source"><p id="status" role="status"></p><button type="button" id="basemap-toggle">Online map</button></div><div id="map" aria-label="HFLink contacts map"></div>
 <script type="module">${mapJs.outputFiles[0].text}</script></html>`);
 console.log(`Native WebUI built: ${Buffer.byteLength(html)} bytes.`);

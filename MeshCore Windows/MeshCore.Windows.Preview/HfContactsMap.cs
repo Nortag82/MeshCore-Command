@@ -30,6 +30,7 @@ internal sealed class HfContactsMap(Uri address, CoreWebView2Environment environ
             await _map.EnsureCoreWebView2Async(environment);
             if (IsDisposed) return;
             var core = _map.CoreWebView2;
+            core.Settings.UserAgent += $" MeshCore-Command-HFLink/{typeof(HfContactsMap).Assembly.GetName().Version?.ToString(3)}";
             core.NavigationStarting += (_, args) =>
             {
                 args.Cancel = args.Uri != address.AbsoluteUri;

@@ -16,7 +16,6 @@ internal sealed class HfJs8View : UserControl
     private readonly RowStyle _waterfallRow = new(SizeType.Absolute, 162);
     private readonly bool _connectAllowed;
     private readonly Js8PhyLab? _lab;
-    private readonly CheckBox _commandContact = new() { Text = "Command contact", AutoSize = true, AutoCheck = false };
     private IReadOnlySet<string> _commandContacts;
     private readonly System.Windows.Forms.Timer _broadcastTimer = new();
     private readonly Button _repeatBroadcast;
@@ -26,12 +25,10 @@ internal sealed class HfJs8View : UserControl
     private readonly TabControl _tabs = new() { Dock = DockStyle.Fill };
     private readonly TabPage _inbox = new("Inbox"), _public = new("Public"), _contacts = new("Contacts"), _history = new("Earlier HFLink history");
     private readonly TabPage _band = new("Band activity");
-    private sealed record ContactRow(HfHeardStation Station, int? Snr, bool IsCommand);
+    private const string CommandContactColumn = "hfLinkCommandContact";
+    private sealed record ContactRow(HfHeardStation Station, int? Snr);
     private readonly HfVirtualGrid<HfMessage> _inboxRows = MessageGrid(), _publicRows = MessageGrid(), _historyRows = MessageGrid();
-    private readonly HfVirtualGrid<ContactRow> _contactRows = new(row => row.Station.Callsign,
-        ("Callsign", row => row.Station.Callsign), ("Last heard", row => row.Station.LastHeard.ToLocalTime().ToString("g")),
-        ("SNR", row => row.Snr is { } snr ? $"{snr} dB" : ""), ("Grid locator", row => row.Station.Grid),
-        ("Contact type", row => row.IsCommand ? "Command" : "Standard JS8"));
+    private readonly HfVirtualGrid<ContactRow> _contactRows;
     private readonly HfVirtualGrid<Js8BandDecode> _bandRows = new(row => row,
         ("Time", row => row.Time.ToLocalTime().ToString("HH:mm:ss")),
         ("Dial", row => row.Dial is { } dial ? $"{dial / 1_000_000m:0.000000} MHz" : ""),
@@ -67,6 +64,10 @@ internal sealed class HfJs8View : UserControl
         _store = new HfLink(Path.Combine(directory, "hflink-native.sqlite3"), stationSimulation: false);
         _settings = _store.Js8Settings();
         _commandContacts = _store.Js8CommandContacts();
+        _contactRows = new(row => row.Station.Callsign,
+            ("Callsign", row => row.Station.Callsign), ("Last heard", row => row.Station.LastHeard.ToLocalTime().ToString("g")),
+            ("SNR", row => row.Snr is { } snr ? $"{snr} dB" : ""), ("Grid locator", row => row.Station.Grid),
+            ("Command contact", row => _commandContacts.Contains(row.Station.Callsign)));
         var drafts = _store.LoadJs8Drafts();
         _destination.Text = drafts.Destination;
         _draft.Text = drafts.Direct;
@@ -150,7 +151,8 @@ internal sealed class HfJs8View : UserControl
         });
         _contactRows.CellDoubleClick += (_, args) =>
         {
-            if (args.RowIndex >= 0 && _contactRows.ItemAt(args.RowIndex)?.Station is { } station) ComposeTo(station.Callsign);
+            if (args.RowIndex >= 0 && args.ColumnIndex != _contactRows.Columns[CommandContactColumn].Index &&
+                _contactRows.ItemAt(args.RowIndex)?.Station is { } station) ComposeTo(station.Callsign);
         };
         var showAllContacts = Button("Show all on map", () =>
         {
@@ -161,7 +163,31 @@ internal sealed class HfJs8View : UserControl
         showAllContacts.Name = "hfLinkShowAllContacts";
         _contactRows.Name = "hfLinkContacts";
         _contactRows.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
-        foreach (DataGridViewColumn column in _contactRows.Columns) column.AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
+        _contactRows.ReadOnly = false;
+        _contactRows.Columns.RemoveAt(_contactRows.Columns.Count - 1);
+        foreach (DataGridViewColumn column in _contactRows.Columns)
+        {
+            column.ReadOnly = true;
+            column.AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
+        }
+        var commandColumn = new DataGridViewCheckBoxColumn
+        {
+            Name = CommandContactColumn, HeaderText = "Command contact",
+            AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill,
+            ToolTipText = "Checked for a Command contact. Leave unchecked for a JS8Call contact."
+        };
+        _contactRows.Columns.Add(commandColumn);
+        _contactRows.CurrentCellDirtyStateChanged += (_, _) =>
+        {
+            if (_contactRows.IsCurrentCellDirty && _contactRows.CurrentCell?.OwningColumn == commandColumn)
+                _contactRows.CommitEdit(DataGridViewDataErrorContexts.Commit);
+        };
+        _contactRows.CellValuePushed += (_, args) =>
+        {
+            if (args.ColumnIndex == commandColumn.Index && args.Value is bool enabled &&
+                _contactRows.ItemAt(args.RowIndex)?.Station is { } station)
+                SaveCommandContact(station.Callsign, enabled);
+        };
         _contactRows.Columns[1].FillWeight = 150;
         _contactRows.Columns[2].FillWeight = 65;
         _contactRows.CurrentCellChanged += (_, _) =>
@@ -173,25 +199,7 @@ internal sealed class HfJs8View : UserControl
         {
             if (args.RowIndex >= 0) _contactMap?.FocusContact(_contactRows.ItemAt(args.RowIndex)?.Station.Callsign);
         };
-        _commandContact.Name = "hfLinkCommandContact";
-        _commandContact.Click += (_, _) =>
-        {
-            if (_contactRows.SelectedItem?.Station is not { } station) return;
-            try
-            {
-                _store.SetJs8CommandContact(station.Callsign, !_commandContacts.Contains(station.Callsign));
-                _commandContacts = _store.Js8CommandContacts();
-                SetStatus(_commandContacts.Contains(station.Callsign)
-                    ? $"{station.Callsign} marked as a Command contact. Sending uses standard JS8."
-                    : $"{station.Callsign} set to standard JS8.");
-                MarkRowsDirty(_contacts);
-                RefreshVisibleRows();
-                SetActions();
-            }
-            catch (Microsoft.Data.Sqlite.SqliteException error) { SetStatus(error.Message); }
-        };
-        _contactRows.SelectionChanged += (_, _) => UpdateCommandContact();
-        var contactActions = Row(contactMessage, _commandContact, showAllContacts);
+        var contactActions = Row(contactMessage, showAllContacts);
         if (_contactMap is null) AddGrid(_contacts, _contactRows, contactActions);
         else
         {
@@ -815,7 +823,6 @@ internal sealed class HfJs8View : UserControl
         _repeatBroadcast.Text = _broadcastTimer.Enabled ? "Stop repeat" : "Start repeat…";
         _repeatStatus.Visible = _broadcastTimer.Enabled;
         _repeatStatus.Text = $"Broadcast repeat on · {_settings.BroadcastSchedule?.Minutes} min";
-        UpdateCommandContact();
         _destination.Visible = inbox;
         _draft.Visible = _send.Visible = _leaveAtRelay.Visible = inbox;
         _broadcastDraft.Visible = _broadcast.Visible = publicChat;
@@ -861,20 +868,24 @@ internal sealed class HfJs8View : UserControl
         }
     }
 
-    private void UpdateCommandContact()
+    private void SaveCommandContact(string callsign, bool enabled)
     {
-        string? call = _contactRows.SelectedItem?.Station.Callsign;
-        _commandContact.Enabled = call is not null;
-        _commandContact.Checked = call is not null && _commandContacts.Contains(call);
+        try
+        {
+            _store.SetJs8CommandContact(callsign, enabled);
+            _commandContacts = _store.Js8CommandContacts();
+            SetStatus(enabled ? $"{callsign} marked as a Command contact." : $"{callsign} marked as a JS8Call contact.");
+            SetActions();
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException error) { SetStatus(error.Message); }
     }
 
     private void RefreshContactRows()
     {
         var stations = _store.HeardStations(simulated: false).Where(station => station.LastFormat == HfMessageFormat.Js8Direct).ToArray();
         _contactRows.SetItems(stations.Select(station => new ContactRow(station,
-            _snr.TryGetValue(station.Callsign, out int snr) ? snr : null, _commandContacts.Contains(station.Callsign))).ToArray());
+            _snr.TryGetValue(station.Callsign, out int snr) ? snr : null)).ToArray());
         _contactMap?.SetContacts(stations);
-        UpdateCommandContact();
     }
 
     private static HfVirtualGrid<HfMessage> MessageGrid() => new(message => message.Id,
