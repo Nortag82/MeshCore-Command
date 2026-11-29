@@ -362,7 +362,7 @@ $("secure-verified").addEventListener("change",()=>secureGroups.refresh());
 const commandDiscovery = createCommandDiscovery({state,getConnection:()=>connection,exclusive,hex,refreshContacts,secureComs});
 const roomTools = createRoomTools();
 const monitoring = createMonitoring({state,getConnection:()=>connection,exclusive,hex,Constants,addMessage,persistHistory,renderMessages,toast,readRepeaterClock:(contact,sync)=>repeaterTools.monitoringClock(contact,sync),onChange:()=>renderHome()});
-const contactsTools = createContactsTools({state, getConnection: () => connection, exclusive, toast, hex, refreshContacts, selectTarget, showView, addMessage, Constants, favorites});
+const contactsTools = createContactsTools({state, getConnection: () => connection, exclusive, toast, hex, refreshContacts, selectTarget, showView, addMessage, Constants, favorites, unreadCountsByConversation});
 favorites.subscribe(() => { repeaterTools.render(); contactsTools.render(); });
 
 function exclusive(task, backupOperation=false, timeoutMs=COMMAND_TIMEOUT_MS) {
@@ -657,8 +657,32 @@ function targetForContactPrefix(prefix) {
   return contact ? (contact.type === 3 ? `room:${hex(contact.publicKey)}` : contactKey(contact)) : `dm-prefix:${hex(prefix)}`;
 }
 
+function messageTabFor(key) {
+  return key.startsWith("ch:") ? "channels" : key.startsWith("room:") ? "rooms" : "direct";
+}
+
+function isUnreadMessage(message) {
+  return message.direction === "in" && message.unread && !channelIsMuted(message.key);
+}
+
+function unreadCountsByConversation() {
+  const counts = new Map();
+  for (const message of state.messages) {
+    if (isUnreadMessage(message)) counts.set(message.key, (counts.get(message.key) || 0) + 1);
+  }
+  return counts;
+}
+
+function historyConversation(key) {
+  const tab = messageTabFor(key);
+  const identifier = key.slice(key.indexOf(":") + 1);
+  const name = tab === "channels" ? `Channel slot ${identifier}`
+    : `${tab === "rooms" ? "Room" : "Contact"} ${identifier.slice(0, 12)}`;
+  return {key, name, subtitle: "Saved message history", avatar: tab === "channels" ? "#" : "?"};
+}
+
 function normalizeTargets() {
-  if (state.selected && targetInfo(state.selected)) return;
+  if (state.selected && (targetInfo(state.selected) || state.messages.some(message => message.key === state.selected))) return;
   state.selected = state.channels[0] ? channelKey(state.channels[0]) : "";
   showChannelScope(state.selected);
 }
@@ -677,6 +701,7 @@ function addMessage(message) {
   }
   renderMessages();
   renderHome();
+  if (item.direction === "in" && state.view === "contacts") contactsTools.render();
   return item;
 }
 
@@ -687,7 +712,7 @@ function ingestWaiting(item) {
     if (secureComs.ingest(message)) return 0;
     if (repeaterTools.handleMessage(message)) return 0;
     const key = targetForContactPrefix(message.pubKeyPrefix);
-    const added = addMessage({ id: messageId("dm", hex(message.pubKeyPrefix), message.senderTimestamp, message.authorPrefix ? `${hex(message.authorPrefix)}:${message.text}` : message.text), key, text: message.text, authorPrefix: message.authorPrefix ? hex(message.authorPrefix) : undefined, timestamp: message.senderTimestamp, direction: "in", status: "received", unread: window.__MCC_BOARD_ACTIVE === false || document.hidden || state.view !== "messages" || state.selected !== key, snr: message.snr, pathLen: message.pathLen });
+    const added = addMessage({ id: messageId("dm", hex(message.pubKeyPrefix), message.senderTimestamp, message.authorPrefix ? `${hex(message.authorPrefix)}:${message.text}` : message.text), key, text: message.text, authorPrefix: message.authorPrefix ? hex(message.authorPrefix) : undefined, timestamp: message.senderTimestamp, direction: "in", status: "received", unread: true, snr: message.snr, pathLen: message.pathLen });
     if (added && key.startsWith("room:")) roomTools.noteMessage(key);
     return added && !channelIsMuted(key) ? 1 : 0;
   }
@@ -696,7 +721,7 @@ function ingestWaiting(item) {
     txActivity.received();
     if (commandDiscovery.ingest(message)) return 0;
     const key = `ch:${message.channelIdx}`;
-    const added = addMessage({ id: messageId("channel", key, message.senderTimestamp, message.text), key, text: message.text, timestamp: message.senderTimestamp, direction: "in", status: "received", unread: window.__MCC_BOARD_ACTIVE === false || document.hidden || state.view !== "messages" || state.selected !== key, snr: message.snr, pathLen: message.pathLen });
+    const added = addMessage({ id: messageId("channel", key, message.senderTimestamp, message.text), key, text: message.text, timestamp: message.senderTimestamp, direction: "in", status: "received", unread: true, snr: message.snr, pathLen: message.pathLen });
     return added && !channelIsMuted(key) ? 1 : 0;
   }
   return 0;
@@ -720,7 +745,16 @@ async function refreshContacts() {
     if (!message.key.startsWith("dm-prefix:")) continue;
     const prefix = message.key.slice("dm-prefix:".length);
     const matches = state.contacts.filter((item) => hex(item.publicKey).startsWith(prefix));
-    if (matches.length === 1) { const contact = matches[0]; message.key = contact.type === 3 ? `room:${hex(contact.publicKey)}` : contactKey(contact); historyChanged = true; }
+    if (matches.length === 1) {
+      const contact = matches[0];
+      const key = contact.type === 3 ? `room:${hex(contact.publicKey)}` : contactKey(contact);
+      if (state.selected === message.key) {
+        state.selected = key;
+        messageTab = messageTabFor(key);
+      }
+      message.key = key;
+      historyChanged = true;
+    }
   }
   if (historyChanged) persistHistory();
   refreshNearbyFromContacts();
@@ -876,7 +910,7 @@ function renderHome() {
   text("node-id", self?.publicKey ? `ID ${hex(self.publicKey, 8)}…` : "Waiting for companion identity…");
   text("hero-contacts", state.self ? state.contacts.length : "—");
   text("hero-uptime", formatSession());
-  const unread = state.messages.filter((item) => item.unread && !channelIsMuted(item.key));
+  const unread = state.messages.filter(isUnreadMessage);
   text("home-unread", unread.length);
   text("nav-unread", unread.length);
   $("nav-unread").hidden = !unread.length;
@@ -886,7 +920,7 @@ function renderHome() {
   const preview = $("message-preview");
   preview.replaceChildren();
   if (latest) {
-    const target = targetInfo(latest.key);
+    const target = targetInfo(latest.key) || historyConversation(latest.key);
     preview.className = "preview";
     preview.append(element("strong", "", target?.name || "New message"), element("span", "", latest.text));
   } else {
@@ -1021,12 +1055,9 @@ function messageRouteDetails(message) {
 }
 function renderMessages() {
   normalizeTargets();
+  const unreadCounts = unreadCountsByConversation();
   const unreadByTab = {direct:0,channels:0,rooms:0};
-  for (const item of state.messages) {
-    if (!item.unread || channelIsMuted(item.key)) continue;
-    const tab = item.key.startsWith("ch:") ? "channels" : item.key.startsWith("room:") ? "rooms" : "direct";
-    unreadByTab[tab]++;
-  }
+  for (const [key, count] of unreadCounts) unreadByTab[messageTabFor(key)] += count;
   for (const tab of ["direct","channels","rooms"]) {
     const badge = $(`unread-${tab}`), count = unreadByTab[tab];
     badge.textContent = count > 99 ? "99+" : String(count);
@@ -1044,6 +1075,13 @@ function renderMessages() {
   const targets = messageTab === "rooms" ? roomTools.targets() : messageTab === "channels"
     ? state.channels.map((channel) => ({ key: channelKey(channel), name: channelDisplayName(channel.name), subtitle: "Channel", avatar: "#" }))
     : state.contacts.filter(contact => contact.type === 1 && (state.selected === contactKey(contact) || messagesByKey.has(contactKey(contact)))).map(contact => ({ key: contactKey(contact), name: conversationLabel(contactKey(contact), contact.advName || "Unnamed contact"), subtitle: "Direct", avatar: initials(contact.advName) }));
+  // Retain access to unread history when a contact, room or channel is absent from the radio.
+  const knownKeys = new Set(targets.map(target => target.key));
+  for (const key of new Set([...unreadCounts.keys(), state.selected])) {
+    if (messagesByKey.has(key) && messageTabFor(key) === messageTab && !knownKeys.has(key)) {
+      targets.push(targetInfo(key) || historyConversation(key));
+    }
+  }
   $("messages-direct").setAttribute("aria-pressed", String(messageTab === "direct"));
   $("messages-channels").setAttribute("aria-pressed", String(messageTab === "channels"));
   $("messages-rooms").setAttribute("aria-pressed", String(messageTab === "rooms"));
@@ -1051,11 +1089,8 @@ function renderMessages() {
   roomTools.render(messageTab === "rooms");
   const query = $("message-search").value.trim().toLocaleLowerCase();
   const visibleTargets = (query ? targets.filter(target => matchesConversation(target, query)) : [...targets]);
-  const threadActivity = key => {
-    const messages = messagesByKey.get(key) || [];
-    return {unread: !channelIsMuted(key) && messages.some(item => item.unread), latest: messages.at(-1)?.timestamp || 0};
-  };
-  visibleTargets.sort((a,b) => {const x=threadActivity(a.key), y=threadActivity(b.key); return Number(y.unread)-Number(x.unread) || y.latest-x.latest;});
+  const latestTime = key => messagesByKey.get(key)?.at(-1)?.timestamp || 0;
+  visibleTargets.sort((a, b) => Number(unreadCounts.has(b.key)) - Number(unreadCounts.has(a.key)) || latestTime(b.key) - latestTime(a.key));
   text("thread-count", query ? `${visibleTargets.length} / ${targets.length}` : targets.length);
   const threadList = $("thread-list");
   threadList.replaceChildren();
@@ -1063,13 +1098,14 @@ function renderMessages() {
   for (const target of visibleTargets) {
     const messages = messagesByKey.get(target.key) || [];
     const latest = messages.at(-1);
-    const unread = messages.filter((item) => item.unread).length;
-    const button = element("button", `thread${state.selected === target.key ? " active" : ""}`);
+    const unread = unreadCounts.get(target.key) || 0;
+    const button = element("button", `thread${state.selected === target.key ? " active" : ""}${unread ? " has-unread" : ""}`);
+    if (unread) button.setAttribute("aria-label", `${target.name}, ${unread} unread`);
     button.type = "button";
     const avatar = element("span", "avatar", target.avatar);
     const copy = element("span", "thread-copy");
     copy.append(element("strong", "", target.name), element("small", "", (channelIsMuted(target.key) ? "Muted · " : "") + (latest?.text || target.subtitle)));
-    const meta = unread && !channelIsMuted(target.key) ? element("span", "thread-badge", unread) : element("time", "thread-time", latest ? formatClock(latest.timestamp) : "");
+    const meta = unread ? element("span", "thread-badge", unread) : element("time", "thread-time", latest ? formatClock(latest.timestamp) : "");
     button.append(avatar, copy, meta);
     button.addEventListener("click", () => selectTarget(target.key));
     threadList.append(button);
@@ -1090,11 +1126,18 @@ function renderMessages() {
   }
   const roomTargets = roomTools.targets();
   if (roomTargets.length) { const group = document.createElement("optgroup"); group.label = "Room servers"; for (const room of roomTargets) group.append(new Option(room.name, room.key)); select.append(group); }
+  if (state.selected && ![...select.options].some(option => option.value === state.selected)) {
+    select.add(new Option((targetInfo(state.selected) || historyConversation(state.selected)).name, state.selected));
+  }
   select.value = state.selected;
   const info = targetInfo(state.selected);
-  text("conversation-title", info?.name || "Choose a conversation");
+  const display = info || (state.selected ? historyConversation(state.selected) : null);
+  const selectedUnread = unreadCounts.get(state.selected) || 0;
+  $("conversation-unread-actions").hidden = !selectedUnread;
+  text("conversation-mark-read", `Mark all read (${selectedUnread})`);
+  text("conversation-title", display?.name || "Choose a conversation");
   const muted = channelIsMuted(state.selected);
-  text("conversation-subtitle", info?.channel ? `Mesh channel · scope ${channelScope(state.selected) === "default" ? "radio default" : channelScope(state.selected)}${muted ? " · muted" : ""}` : info?.subtitle || "Channel or direct contact");
+  text("conversation-subtitle", info?.channel ? `Mesh channel · scope ${channelScope(state.selected) === "default" ? "radio default" : channelScope(state.selected)}${muted ? " · muted" : ""}` : display?.subtitle || "Channel or direct contact");
   $("conversation-edit").hidden = !info;
   $("conversation-delete").hidden = !info;
   $("conversation-edit").disabled = !info || !state.connected;
@@ -1105,10 +1148,10 @@ function renderMessages() {
   muteButton.textContent = `${muted ? "Unmute" : "Mute"} ${info?.channel ? "channel" : "contact"}`;
   muteButton.setAttribute("aria-pressed", String(Boolean(muted)));
   muteButton.title = "Mute notifications and unread badges; messages and word matches are still saved.";
-  text("conversation-avatar", info?.avatar || "#");
+  text("conversation-avatar", display?.avatar || "#");
   const list = $("message-list");
   const allMessages = [...(messagesByKey.get(state.selected) || [])];
-  if (state.selected.startsWith("room:")) allMessages.sort((a, b) => a.timestamp - b.timestamp);
+  sortRoomMessages(allMessages, state.selected);
   const conversationChanged = renderedMessageKey !== state.selected;
   if (conversationChanged) renderedMessageLimit = MESSAGE_PAGE_SIZE;
   const messages = allMessages.slice(-renderedMessageLimit);
@@ -1139,10 +1182,23 @@ function renderMessages() {
     if (!bubble) {
       bubble = element("article", "bubble"); bubble.dataset.messageId = String(message.id);
       bubble.append(element("p", "message-body"), element("small", "message-meta"), element("small", "message-delivered"), element("small", "message-route"));
+      const markRead = element("button", "message-mark-read", "Mark read");
+      markRead.type = "button";
+      markRead.addEventListener("click", () => {
+        bubble.focus({preventScroll: true});
+        markMessagesRead(bubble._message.key, bubble._message.id);
+      });
+      bubble.tabIndex = -1;
+      const unreadMarker = element("div", "message-unread-marker");
+      unreadMarker.append(element("strong", "", "Unread"), markRead);
+      bubble.prepend(unreadMarker);
       bubble.addEventListener("contextmenu", (event) => openMessageMenu(event, bubble._message));
     }
     bubble._message = message;
     bubble.className = `bubble ${message.direction === "out" ? "out" : "in"} ${message.status === "failed" ? "failed" : ""}`;
+    const unread = message.direction === "in" && message.unread && !muted;
+    bubble.classList.toggle("unread", Boolean(unread));
+    bubble.querySelector(".message-unread-marker").hidden = !unread;
     let author = bubble.querySelector('.room-author');
     if (message.authorPrefix) {
       const matches = state.contacts.filter((contact) => hex(contact.publicKey).startsWith(message.authorPrefix));
@@ -1169,16 +1225,46 @@ function renderMessages() {
   $("composer").querySelector("button[type=submit]").disabled = !info || !state.connected;
 }
 
+function sortRoomMessages(messages, key) {
+  if (key.startsWith("room:")) messages.sort((a, b) => a.timestamp - b.timestamp);
+}
+
+function jumpToUnread(key = state.selected) {
+  const messages = state.messages.filter(message => message.key === key);
+  sortRoomMessages(messages, key);
+  const index = messages.findIndex(isUnreadMessage);
+  if (index < 0) return;
+  const id = String(messages[index].id);
+  renderedMessageLimit = Math.max(renderedMessageLimit, messages.length - index);
+  loadingOlderMessages = true;
+  try { renderMessages(); } finally { loadingOlderMessages = false; }
+  const list = $("message-list");
+  requestAnimationFrame(() => {
+    if (state.view !== "messages" || state.selected !== key) return;
+    const bubble = [...list.children].find(child => child.dataset.messageId === id);
+    if (bubble) list.scrollTop += bubble.getBoundingClientRect().top - list.getBoundingClientRect().top - 12;
+  });
+}
+
+function markMessagesRead(key, id) {
+  const messages = state.messages.filter(message => message.key === key && (id === undefined || message.id === id) && isUnreadMessage(message));
+  if (!messages.length) return;
+  for (const message of messages) message.unread = false;
+  if (!persistHistory()) {
+    for (const message of messages) message.unread = true;
+  }
+  renderMessages();
+  renderHome();
+}
+
 function selectTarget(key) {
   closeMessageMenu();
   $("conversation-edit-form").hidden=true; $("conversation-edit-key").value=""; $("conversation-room-password").value="";
-  messageTab = key.startsWith("ch:") ? "channels" : key.startsWith("room:") ? "rooms" : "direct";
+  messageTab = messageTabFor(key);
   state.selected = key;
   showChannelScope(key);
-  for (const message of state.messages) if (message.key === key) message.unread = false;
-  persistHistory();
   renderMessages();
-  renderHome();
+  if (state.view === "messages") jumpToUnread(key);
 }
 
 function renderRadio() {
@@ -1869,6 +1955,8 @@ function bindConnectionEvents(radio) {
 
 document.querySelectorAll(".nav button").forEach((button) => button.addEventListener("click", () => showView(button.dataset.view)));
 $("message-search").addEventListener("input", renderMessages);
+$("conversation-jump-unread").addEventListener("click", () => jumpToUnread());
+$("conversation-mark-read").addEventListener("click", () => markMessagesRead(state.selected));
 function readDefaultScope(radio) { return new Promise((resolve,reject)=>{ let timer; const finish=(error,value)=>{clearTimeout(timer);radio.off('rx',onFrame);error?reject(error):resolve(value)}; const onFrame=frame=>{if(frame[0]===28){if(frame.length===1)return finish(null,'');if(frame.length<48)return finish(Error('Incomplete scope reply'));const bytes=frame.slice(1,32),end=bytes.indexOf(0);return finish(null,new TextDecoder().decode(end<0?bytes:bytes.slice(0,end)))}if(frame[0]===Constants.ResponseCodes.Err)finish(Error('Radio does not support default scope'))};radio.on('rx',onFrame);timer=setTimeout(()=>finish(Error('No response from radio')),5000);radio.sendToRadioFrame(new Uint8Array([64])).catch(finish); }); }
 async function checkScotSetup(){ if(!state.connected)throw Error('Connect the radio first.');const radio=connection,self=state.self;const scope=await exclusive(()=>readDefaultScope(radio));if(connection!==radio||!state.connected)throw Error('Radio connection changed.');const match=self && self.radioFreq===869618 && self.radioBw===62500 && self.radioSf===8 && self.radioCr===8;const preset=self ? (match?'UK Narrow matches':'Radio settings differ from UK Narrow; check Settings'):'Radio settings unavailable';$('radio-default-region').textContent=scope?`Radio default: ${scope}`:'Radio default: unscoped';$('scot-check-result').textContent=`${preset} · Default scope: ${scope||'unscoped'}${scope==='sco'?' (ScotMesh recommended)':' · ScotMesh recommends sco'}`;return scope; }
 $('read-default-region').onclick=async()=>{try{await checkScotSetup()}catch(e){$('radio-default-region').textContent='Radio default unavailable: '+(e?.message||'request failed')}};
@@ -1880,8 +1968,11 @@ $('region-select').addEventListener('change', () => { $('custom-region').hidden 
 $('custom-region').addEventListener('change', () => { const value=$('custom-region').value.trim().replace(/^#/, ''); if(value && !/[\s\x00-\x1f]/.test(value) && encoder.encode(value).length<=30) { saveChannelScope(state.selected,value); renderMessages(); } });
 $("channel-mute").addEventListener("click", () => toggleChannelMute(state.selected));
 $("home-open-unread").addEventListener("click", () => {
-  const latest = [...state.messages].reverse().find(item => item.unread && !channelIsMuted(item.key));
-  if (latest && targetInfo(latest.key)) selectTarget(latest.key);
+  const latest = [...state.messages].reverse().find(isUnreadMessage);
+  if (latest) {
+    $("message-search").value = "";
+    selectTarget(latest.key);
+  }
   showView("messages");
 });
 $("home-sync").addEventListener("click", async () => {

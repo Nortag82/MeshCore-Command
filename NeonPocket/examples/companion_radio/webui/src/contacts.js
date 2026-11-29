@@ -15,12 +15,58 @@ export function tracePathFor(contact){
  if(!path.length)throw Error('This is a direct route with no repeaters to trace. Use Ping instead.');
  return new Uint8Array(path);
 }
-export function createContactsTools({state,getConnection,exclusive,toast,hex,refreshContacts,selectTarget,showView,addMessage,Constants,favorites}){
+export function createContactsTools({state,getConnection,exclusive,toast,hex,refreshContacts,selectTarget,showView,addMessage,Constants,favorites,unreadCountsByConversation}){
  const $=id=>document.getElementById(id);let selected='', scan=null;
  const log=value=>{$('contact-results').hidden=false;$('contact-telemetry-view').hidden=true;$('contact-results').textContent=String(value);};
  const getSelected=()=>state.contacts.find(c=>hex(c.publicKey)===selected);
  const requireNode=()=>{const c=getSelected();if(!c)throw Error('Choose a contact first.');if(!state.connected)throw Error('Connect the radio first.');return c;};
- function render(){const list=$('contacts-list'),filter=$('contacts-search').value,contacts=state.contacts.filter(c=>matchesContact(c,filter,hex)).sort((a,b)=>Number(favorites.has(hex(b.publicKey)))-Number(favorites.has(hex(a.publicKey))));list.replaceChildren();$('contacts-count').textContent=`${contacts.length} of ${state.contacts.length} contacts`;if(!contacts.length){const p=document.createElement('p');p.className='empty-state';p.textContent=state.contacts.length?'No contacts match your search.':'No contacts yet. Nearby contacts appear after adverts are received.';list.append(p)}for(const c of contacts){let key=hex(c.publicKey),button=document.createElement('button');button.type='button';button.className='contact-row'+(key===selected?' active':'');const name=document.createElement('strong');name.textContent=c.advName||'Unnamed contact';const info=document.createElement('small');info.textContent=`${formatContactRole(c.type)} · ${key.slice(0,12)}…`;button.append(name,info);button.onclick=()=>{selected=key;log('Choose a tool.');render()};const row=document.createElement('div'),star=document.createElement('button');row.className='contact-item';star.type='button';star.className='favorite-star';star.textContent=favorites.has(key)?'★':'☆';star.setAttribute('aria-label',`${favorites.has(key)?'Remove':'Add'} ${c.advName||'contact'} ${favorites.has(key)?'from':'to'} favourites`);star.setAttribute('aria-pressed',String(favorites.has(key)));star.title=star.getAttribute('aria-label');star.onclick=()=>{try{favorites.toggle(key)}catch(e){toast(e.message,'error')}};row.append(button,star);list.append(row)}
+ function render() {
+  const list = $('contacts-list');
+  const filter = $('contacts-search').value;
+  const unreadCounts = unreadCountsByConversation();
+  const contacts = state.contacts.filter(c => matchesContact(c, filter, hex))
+    .sort((a, b) => Number(favorites.has(hex(b.publicKey))) - Number(favorites.has(hex(a.publicKey))));
+  list.replaceChildren();
+  $('contacts-count').textContent = `${contacts.length} of ${state.contacts.length} contacts`;
+  if (!contacts.length) {
+    const empty = document.createElement('p');
+    empty.className = 'empty-state';
+    empty.textContent = state.contacts.length ? 'No contacts match your search.' : 'No contacts yet. Nearby contacts appear after adverts are received.';
+    list.append(empty);
+  }
+  for (const contact of contacts) {
+    const key = hex(contact.publicKey);
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = key === selected ? 'contact-row active' : 'contact-row';
+    const name = document.createElement('strong');
+    name.textContent = contact.advName || 'Unnamed contact';
+    const unread = unreadCounts.get(`dm:${key}`);
+    if (unread) {
+      const badge = document.createElement('span');
+      badge.className = 'thread-badge';
+      badge.textContent = String(unread);
+      button.setAttribute('aria-label', `${name.textContent}, ${unread} unread`);
+      name.append(badge);
+    }
+    const info = document.createElement('small');
+    info.textContent = `${formatContactRole(contact.type)} · ${key.slice(0, 12)}…`;
+    button.append(name, info);
+    button.onclick = () => { selected = key; log('Choose a tool.'); render(); };
+    const row = document.createElement('div');
+    row.className = 'contact-item';
+    const star = document.createElement('button');
+    star.type = 'button';
+    star.className = 'favorite-star';
+    const favorite = favorites.has(key);
+    star.textContent = favorite ? '★' : '☆';
+    star.title = `${favorite ? 'Remove' : 'Add'} ${contact.advName || 'contact'} ${favorite ? 'from' : 'to'} favourites`;
+    star.setAttribute('aria-label', star.title);
+    star.setAttribute('aria-pressed', String(favorite));
+    star.onclick = () => { try { favorites.toggle(key); } catch (error) { toast(error.message, 'error'); } };
+    row.append(button, star);
+    list.append(row);
+  }
   const c=getSelected();$('contact-title').textContent=c?.advName||'Choose a contact';$('contact-key').textContent=c?hex(c.publicKey):'';
   if(c){const p=Number(c.outPathLen)&255;const route=p===255?'Route unknown':(p&63)===0?'Direct route':`${p&63} repeater hop(s)`;$('contact-meta').textContent=`${formatContactRole(c.type)} · ${route} · Last advert ${c.lastAdvert?new Date(c.lastAdvert*1000).toLocaleString():'unknown'}`;}else $('contact-meta').textContent='Select a contact to see its details and tools.';
   for(const id of ['contact-message','contact-ping','contact-trace','contact-status','contact-telemetry','contact-reset','contact-copy','contact-remove'])$(id).disabled=!c;

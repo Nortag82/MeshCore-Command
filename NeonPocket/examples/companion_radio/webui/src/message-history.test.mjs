@@ -28,4 +28,45 @@ const message={id:'1',key:'ch:0',text:'hello',timestamp:42,direction:'in'};
 {
  const h=harness();h.context.state.messages=Array.from({length:5002},(_,i)=>({...message,id:String(i)}));h.context.test.persistHistory();const saved=JSON.parse(h.data.get('rcc6-history-node'));assert.equal(saved.length,5000);assert.equal(saved[0].id,'2');
 }
+
+{
+ const h = harness();
+ const {context} = h;
+ Object.assign(context, {
+  closeMessageMenu() {}, showChannelScope() {}, renderMessages() {}, renderHome() {}, jumpToUnread() {},
+  channelIsMuted: key => key === 'ch:0',
+  $: () => ({}),
+  messageTab: 'direct'
+ });
+ const filterStart = source.indexOf('function messageTabFor(');
+ const filterEnd = source.indexOf('function historyConversation(', filterStart);
+ const markStart = source.indexOf('function markMessagesRead(');
+ const markEnd = source.indexOf('function renderRadio(', markStart);
+ assert(filterStart >= 0 && filterEnd > filterStart && markStart >= 0 && markEnd > markStart);
+ vm.runInContext(source.slice(filterStart, filterEnd) + source.slice(markStart, markEnd), context);
+ context.state.view = 'messages';
+ context.state.messages = [
+  {...message, id: 'first', key: 'ch:1', unread: true},
+  {...message, id: 'second', key: 'ch:1', unread: true},
+  {...message, id: 'muted', unread: true},
+  {...message, id: 'orphan', key: 'ch:9', unread: true}
+ ];
+ context.selectTarget('ch:1');
+ assert.equal(context.unreadCountsByConversation().get('ch:1'), 2, 'opening leaves both unread');
+ context.markMessagesRead('ch:1', 'first');
+ assert.equal(context.unreadCountsByConversation().get('ch:1'), 1);
+ const saved = JSON.parse(h.data.get('rcc6-history-node'));
+ assert.equal(saved.find(item => item.id === 'first').unread, false);
+ assert.equal(saved.find(item => item.id === 'second').unread, true);
+ h.fail(true);
+ context.markMessagesRead('ch:1');
+ assert.equal(context.unreadCountsByConversation().get('ch:1'), 1, 'failed write keeps the unread flag');
+ h.fail(false);
+ context.markMessagesRead('ch:1');
+ assert.equal(context.unreadCountsByConversation().has('ch:1'), false);
+ const remaining = context.unreadCountsByConversation();
+ assert.equal(remaining.size, 1);
+ assert.equal(remaining.get('ch:9'), 1, 'only the other unmuted conversation remains unread');
+ assert.equal(context.state.messages.find(item => item.id === 'muted').unread, true);
+}
 console.log('Local message history: persistence, 5,000 limit, corrupt data protection and failed-save recovery passed.');
