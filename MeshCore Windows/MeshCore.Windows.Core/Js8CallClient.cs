@@ -19,10 +19,11 @@ public sealed record Js8BroadcastSchedule(string Text, int Minutes = 15)
 }
 
 public sealed record Js8LinkSettings(int Port = 2442, string PublicGroup = "@ALLCALL", string Relay = "", Js8StationSettings? Station = null,
-    Js8BroadcastSchedule? BroadcastSchedule = null)
+    Js8BroadcastSchedule? BroadcastSchedule = null, int HeartbeatMinutes = 15)
 {
     public Js8LinkSettings Validate()
     {
+        if (HeartbeatMinutes is < 1 or > 360) throw new ArgumentException("Choose a heartbeat interval of 1 to 360 minutes.");
         string group = PublicGroup?.Trim().ToUpperInvariant() ?? "";
         if (Port is < 1 or > 65535 || !Regex.IsMatch(group, @"\A@[A-Z0-9/]{1,8}\z") ||
             group is "@HB" or "@APRSIS")
@@ -124,6 +125,14 @@ public sealed class Js8CallClient : IDisposable
         if (relay is not null) return $"{HfStation.Call(relay)} MSG TO:{destination} {body}";
         // An extra space makes JS8Call encode the body as plain text, even if it starts with a command verb.
         return publicMessage ? $"{destination}  {body}" : $"{destination} MSG {body}";
+    }
+
+    public static string ComposeHeartbeat(string callsign, string grid)
+    {
+        callsign = HfStation.Call(callsign);
+        grid = Maidenhead.Normalize(grid);
+        if (grid.Length < 4) throw new ArgumentException("Set a Maidenhead grid locator before sending heartbeats.");
+        return $"{callsign}: HEARTBEAT {grid[..4]}";
     }
 
     public static string RelayQuery(string relay, int? id = null) => id is null

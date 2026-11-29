@@ -44,6 +44,8 @@ internal static class Js8CallChecks
         string direct = Js8CallClient.Compose("g1xyz", "Hello from HFLink", false);
         Check(direct == "G1XYZ MSG HELLO FROM HFLINK", "Direct uses the stock JS8 inbox command");
         Check(Js8CallClient.Compose("@allcall", "Hello", true) == "@ALLCALL  HELLO", "Standard public group");
+        Check(Js8CallClient.ComposeHeartbeat("g1xyz", "io91ab") == "G1XYZ: HEARTBEAT IO91",
+            "Heartbeat uses the standard command, callsign and four-character locator");
         Check(Js8CallClient.Compose("G1XYZ", "Hello", false, "G2XYZ") == "G2XYZ MSG TO:G1XYZ HELLO" &&
             Js8CallClient.RelayQuery("G2XYZ") == "G2XYZ QUERY MSGS" &&
             Js8CallClient.RelayQuery("G2XYZ", 12) == "G2XYZ QUERY MSG 12", "Stock relay storage and retrieval commands");
@@ -74,7 +76,7 @@ internal static class Js8CallChecks
         {
             var link = new HfLink(database);
             Check(link.Js8Settings().BroadcastSchedule is null && link.Js8CommandContacts().Count == 0, "Existing profiles default to standard JS8 with repeating off");
-            link.SaveJs8Settings(new Js8LinkSettings(PublicGroup: "@GROUP/1", Relay: "G2XYZ", BroadcastSchedule: new(" on air ", 15)));
+            link.SaveJs8Settings(new Js8LinkSettings(PublicGroup: "@GROUP/1", Relay: "G2XYZ", BroadcastSchedule: new(" on air ", 15), HeartbeatMinutes: 30));
             link.SetJs8CommandContact("g1xyz", enabled: true);
             link.SetJs8CommandContact("g2xyz", enabled: true);
             link.SetJs8CommandContact("G2XYZ", enabled: false);
@@ -109,7 +111,8 @@ internal static class Js8CallChecks
                 reopened.Messages(-1, [HfMessageFormat.Js8Public]).Count == 0,
                 "HFLink message tabs filter by format and preserve newest-first ordering");
             Check(reopened.Js8CommandContacts().SetEquals(["G1XYZ"]) &&
-                reopened.Js8Settings().BroadcastSchedule == new Js8BroadcastSchedule("ON AIR", 15),
+                reopened.Js8Settings().BroadcastSchedule == new Js8BroadcastSchedule("ON AIR", 15) &&
+                reopened.Js8Settings().HeartbeatMinutes == 30,
                 "Command contact flags and repeat settings persist");
             Check(reopened.Js8Settings().Relay == "G2XYZ" && reopened.HeardStations(false).Single() is { Callsign: "G1XYZ", Grid: "IO91" } &&
                 reopened.LoadJs8BandActivity(250).Single() == (band with { Bits = 1, Speed = 1 }) && reopened.LoadJs8Drafts().Broadcast == "DRAFT PUBLIC" &&

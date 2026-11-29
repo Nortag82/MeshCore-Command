@@ -1078,8 +1078,8 @@ internal sealed class PreviewWindow : Form
     {
         bool nativeDecoder = Js8PhyLab.Executable() is not null;
         string[] expectedTabs = nativeDecoder
-            ? ["Inbox", "Public", "Band activity", "Contacts", "HF Lab"]
-            : ["Inbox", "Public", "Band activity", "Contacts"];
+            ? ["Chat", "Contacts", "HF Lab", "Inbox"]
+            : ["Chat", "Contacts", "Inbox"];
         if (nativeDecoder != (view.Controls.Find("hfLinkNativeReceiver", true).SingleOrDefault() is Js8PhyLab) ||
             view.Controls.Find("hfLinkRepeatBroadcast", true).SingleOrDefault() is not Button repeatBroadcast ||
             repeatBroadcast.Enabled ||
@@ -1090,13 +1090,17 @@ internal sealed class PreviewWindow : Form
             view.Controls.Find("hfLinkSendBroadcast", true).SingleOrDefault() is not Button sendBroadcast ||
             view.Controls.Find("hfLinkDirectDraft", true).SingleOrDefault() is not TextBox direct ||
             view.Controls.Find("hfLinkBroadcastDraft", true).SingleOrDefault() is not TextBox broadcast ||
-            view.Controls.Find("hfLinkBandActivity", true).SingleOrDefault() is not DataGridView band)
+            view.Controls.Find("hfLinkChat", true).SingleOrDefault() is not DataGridView band ||
+            view.Controls.Find("hfLinkHeartbeat", true).SingleOrDefault() is not Button { Enabled: false } ||
+            view.Controls.Find("hfLinkHideHeartbeats", true).SingleOrDefault() is not CheckBox hideHeartbeats ||
+            view.Controls.Find("hfLinkChatSearch", true).SingleOrDefault() is not Button search ||
+            view.Controls.Find("hfLinkChatSearchText", true).SingleOrDefault() is not TextBox searchText)
             return false;
 
-        tabs.SelectedIndex = 0;
+        tabs.SelectedIndex = tabs.TabCount - 1;
         direct.Text = "DIRECT DRAFT";
         openBroadcast.PerformClick();
-        bool separate = tabs.SelectedIndex == 1 && !direct.Visible && broadcast.Visible && sendBroadcast.Visible &&
+        bool separate = tabs.SelectedIndex == 0 && !direct.Visible && broadcast.Visible && sendBroadcast.Visible &&
             !sendBroadcast.Enabled && broadcast.Text.Length == 0;
         broadcast.Text = "PUBLIC DRAFT";
         var endpoint = "{0.0.0.00000000}.{01234567-89AB-CDEF-0123-456789ABCDEF}";
@@ -1119,17 +1123,29 @@ internal sealed class PreviewWindow : Form
         using var burstEnd = JsonDocument.Parse("""{"DIAL":14078000,"OFFSET":1701,"SNR":-14,"UTC":1769740340000,"SPEED":1,"BITS":2}""");
         view.HandleApiMessage(new("RX.ACTIVITY", "G3XYZ: G1XYZ HEL", burstStart.RootElement));
         view.HandleApiMessage(new("RX.ACTIVITY", "LO WORLD", burstEnd.RootElement));
-        tabs.SelectedIndex = 2;
-        bool hearsBand = band.Rows.Count == 3 && (string?)band.Rows[0].Cells[4].Value == "G3XYZ: G1XYZ HELLO WORLD" &&
-            (string?)band.Rows[1].Cells[4].Value == "M0ABC: G1XYZ MSG HEARD ON BAND ♢";
-        tabs.SelectedIndex = 3;
+        var fixture = new HfLink(Path.Combine(dataDirectory, "hflink-native.sqlite3"));
+        fixture.RecordJs8Received(new("G2XYZ", "@ALLCALL", "PUBLIC TEST", "", DateTimeOffset.UnixEpoch.AddSeconds(1769740341), null),
+            HfMessageFormat.Js8Public);
+        tabs.SelectedIndex = 1;
+        tabs.SelectedIndex = 0;
+        bool hearsBand = band.Rows.Count == 4 && (string?)band.Rows[0].Cells[5].Value == "G2XYZ: @ALLCALL PUBLIC TEST" &&
+            (string?)band.Rows[1].Cells[5].Value == "G3XYZ: G1XYZ HELLO WORLD" &&
+            (string?)band.Rows[2].Cells[5].Value == "M0ABC: G1XYZ MSG HEARD ON BAND ♢";
+        hideHeartbeats.Checked = true;
+        bool filtered = band.Rows.Count == 3;
+        search.PerformClick();
+        searchText.Text = "hello world";
+        for (int attempt = 0; attempt < 30 && band.Rows.Count != 1; attempt++) await Task.Delay(50);
+        bool findsText = searchText.Visible && band.Rows.Count == 1 && (string?)band.Rows[0].Cells[5].Value == "G3XYZ: G1XYZ HELLO WORLD";
+        search.PerformClick();
+        tabs.SelectedIndex = 1;
         using var stations = JsonDocument.Parse("""
             {"M0ABC":{"GRID":"IO91","SNR":-16},"G1XYZ":{"GRID":"IO86","SNR":-12},"VK2ABC":{"GRID":"QF46","SNR":-12},"G3XYZ":{"SNR":-18}}
             """);
         view.HandleApiMessage(new("RX.CALL_ACTIVITY", "", stations.RootElement));
         bool mapWorks = await CheckHfContactsMapAsync(view, dataDirectory);
-        tabs.SelectedIndex = 0;
-        return separate && hearsBand && mapWorks && band.VirtualMode &&
+        tabs.SelectedIndex = tabs.TabCount - 1;
+        return separate && hearsBand && filtered && findsText && mapWorks && band.VirtualMode &&
             !broadcast.Visible && direct.Visible && direct.Text == "DIRECT DRAFT";
     }
 

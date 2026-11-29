@@ -18,22 +18,36 @@ internal sealed class HfJs8View : UserControl
     private readonly bool _connectAllowed;
     private readonly Js8PhyLab? _lab;
     private IReadOnlySet<string> _commandContacts;
-    private readonly System.Windows.Forms.Timer _broadcastTimer = new();
+    private readonly System.Windows.Forms.Timer _broadcastTimer = new(), _heartbeatTimer = new();
+    private readonly Button _heartbeatButton;
     private readonly Button _repeatBroadcast;
     private readonly Label _repeatStatus = new() { AutoSize = true, Visible = false, Anchor = AnchorStyles.Left };
-    private (long Id, TaskCompletionSource<int> Response)? _queueProbe;
+    private (long Id, TaskCompletionSource<int> Response, System.Windows.Forms.Timer Timer)? _queueProbe;
     private readonly Action<HfMessage> _received;
     private readonly TabControl _tabs = new() { Dock = DockStyle.Fill };
-    private readonly TabPage _inbox = new("Inbox"), _public = new("Public"), _contacts = new("Contacts");
-    private readonly TabPage _band = new("Band activity");
+    private readonly TabPage _inbox = new("Inbox"), _chat = new("Chat"), _contacts = new("Contacts");
+    private readonly TextBox _chatSearch = new() { Name = "hfLinkChatSearchText", Width = 240, Visible = false,
+        AccessibleName = "Search Chat", PlaceholderText = "Search saved Chat" };
+    private bool _hideHeartbeats;
+    private static readonly Regex Heartbeat = new(@"\A(?:…\s*)?(?:[A-Z0-9/]+:\s*)?(?:@HB\b|@ALLCALL\s+(?:HB|HEARTBEAT)\b|[A-Z0-9/]+\s+(?:HB|HEARTBEAT)\s+SNR\b)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private sealed record ChatRow(Js8BandDecode? Band, HfMessage? Message)
+    {
+        public DateTimeOffset Time => Message?.Created ?? Band!.Time;
+        public string Text => Message is { } item ? $"{item.From}: {item.To} {item.Text}" : Band!.Text;
+        public object Key => Message is { } item ? item.Id : (Band!.Time, Band.Dial, Band.Offset, Band.Speed, Band.Directed);
+        public string Kind => Message is { Incoming: true } ? "Public RX" :
+            Message is { } sent ? $"Public TX · {sent.Status}" : "Band";
+    }
     private const string CommandContactColumn = "hfLinkCommandContact";
     private sealed record ContactRow(HfHeardStation Station, int? Snr);
-    private readonly HfVirtualGrid<HfMessage> _inboxRows = MessageGrid(), _publicRows = MessageGrid();
+    private readonly HfVirtualGrid<HfMessage> _inboxRows = MessageGrid();
     private readonly HfVirtualGrid<ContactRow> _contactRows;
-    private readonly HfVirtualGrid<Js8BandDecode> _bandRows = new(row => (row.Time, row.Dial, row.Offset, row.Speed, row.Directed),
+    private readonly HfVirtualGrid<ChatRow> _chatRows = new(row => row.Key,
         ("Time", row => row.Time.ToLocalTime().ToString("HH:mm:ss")),
-        ("Dial", row => row.Dial is { } dial ? $"{dial / 1_000_000m:0.000000} MHz" : ""),
-        ("Offset", row => $"{row.Offset} Hz"), ("SNR", row => row.Snr is { } snr ? $"{snr} dB" : ""), ("Decoded text", row => row.Text));
+        ("Dial", row => row.Band?.Dial is { } dial ? $"{dial / 1_000_000m:0.000000} MHz" : ""),
+        ("Offset", row => row.Band is { } band ? $"{band.Offset} Hz" : ""),
+        ("SNR", row => row.Band?.Snr is { } snr ? $"{snr} dB" : ""), ("Activity", row => row.Kind), ("Message", row => row.Text));
     private readonly HashSet<TabPage> _dirtyTabs = [];
     private readonly System.Windows.Forms.Timer _rowRefresh = new() { Interval = 200 };
     private int _bandRowsToShow = BandActivityLimit;
@@ -93,7 +107,7 @@ internal sealed class HfJs8View : UserControl
         settings.Name = "hfLinkJs8Settings";
         var openBroadcast = Button("Broadcast", () =>
         {
-            _tabs.SelectedTab = _public;
+            _tabs.SelectedTab = _chat;
             _broadcastDraft.Focus();
             return Task.CompletedTask;
         });
@@ -115,7 +129,7 @@ internal sealed class HfJs8View : UserControl
         layout.Controls.Add(_status, 0, 1);
         layout.Controls.Add(_waterfall, 0, 2);
         _tabs.Name = "hfLinkJs8Tabs";
-        _tabs.TabPages.AddRange([_inbox, _public, _band, _contacts]);
+        _tabs.TabPages.AddRange([_chat, _contacts]);
         if (phy is not null)
         {
             _lab = new Js8PhyLab(phy, _settings.Station);
@@ -123,6 +137,7 @@ internal sealed class HfJs8View : UserControl
             labTab.Controls.Add(_lab);
             _tabs.TabPages.Add(labTab);
         }
+        _tabs.TabPages.Add(_inbox);
         layout.Controls.Add(_tabs, 0, 3);
 
         _checkRelay = Button("Check relay", () => RelayQueryAsync(null));
@@ -136,15 +151,46 @@ internal sealed class HfJs8View : UserControl
         _repeatBroadcast = Button("Start repeat…", ToggleRepeatBroadcastAsync);
         _repeatBroadcast.Name = "hfLinkRepeatBroadcast";
         _broadcastTimer.Tick += async (_, _) => await RepeatBroadcastAsync();
-        AddGrid(_public, _publicRows, Row(DeleteButton(_publicRows), _repeatBroadcast));
-        _bandRows.Name = "hfLinkBandActivity";
-        AddGrid(_band, _bandRows, Row(Button("Show earlier activity", () =>
+        _heartbeatButton = Button("Start heartbeat…", ToggleHeartbeatAsync);
+        _heartbeatButton.Name = "hfLinkHeartbeat";
+        _heartbeatTimer.Tick += async (_, _) => await SendHeartbeatAsync();
+        _chatRows.Name = "hfLinkChat";
+        var earlier = Button("Show earlier activity", () =>
         {
             _bandRowsToShow += BandActivityLimit;
-            MarkRowsDirty(_band);
+            MarkRowsDirty(_chat);
             RefreshVisibleRows();
             return Task.CompletedTask;
-        })));
+        });
+        var search = Button("Search", () =>
+        {
+            _chatSearch.Visible = !_chatSearch.Visible;
+            if (_chatSearch.Visible) _chatSearch.Focus();
+            else _chatSearch.Clear();
+            return Task.CompletedTask;
+        });
+        search.Name = "hfLinkChatSearch";
+        _chatSearch.TextChanged += (_, _) => MarkRowsDirty(_chat);
+        var heartbeats = new CheckBox { Name = "hfLinkHideHeartbeats", Text = "Hide heartbeats", AutoSize = true,
+            Anchor = AnchorStyles.Left };
+        heartbeats.CheckedChanged += (_, _) =>
+        {
+            _hideHeartbeats = heartbeats.Checked;
+            MarkRowsDirty(_chat);
+            RefreshVisibleRows();
+        };
+        var deleteBroadcast = Button("Delete saved broadcast…", () =>
+        {
+            if (_chatRows.SelectedItem?.Message is { } message && ConfirmDelete(message, this, publicBroadcast: true))
+            {
+                MarkRowsDirty(_chat);
+                RefreshVisibleRows();
+            }
+            return Task.CompletedTask;
+        });
+        _chatRows.SelectionChanged += (_, _) => deleteBroadcast.Enabled = _chatRows.SelectedItem?.Message is not null;
+        deleteBroadcast.Enabled = false;
+        AddGrid(_chat, _chatRows, Row(earlier, heartbeats, search, _chatSearch, deleteBroadcast, _repeatBroadcast, _heartbeatButton));
         var contactMessage = Button("Message station", () =>
         {
             if (_contactRows.SelectedItem?.Station is { } station) ComposeTo(station.Callsign);
@@ -241,7 +287,7 @@ internal sealed class HfJs8View : UserControl
         SendOnEnter(_broadcastDraft, _broadcast);
         HfLinkTheme.Apply(this);
         SetStatus(_connectAllowed ? "Configure your HF station in Settings." : "JS8Call connection is disabled in this test or preview.");
-        MarkRowsDirty(_inbox, _public, _contacts, _band);
+        MarkRowsDirty(_inbox, _chat, _contacts);
         SetActions();
     }
 
@@ -293,7 +339,7 @@ internal sealed class HfJs8View : UserControl
 
     public async Task StopAsync()
     {
-        DisarmRepeatBroadcast();
+        StopSchedules();
         await LeaveViewAsync();
         if (_lifetime is not null)
         {
@@ -383,7 +429,7 @@ internal sealed class HfJs8View : UserControl
                 _client = null;
                 _callsign = "";
                 _activity.Text = "";
-                DisarmRepeatBroadcast();
+                StopSchedules();
                 SetActions();
             }
             if (!_modem.IsRunning)
@@ -450,14 +496,14 @@ internal sealed class HfJs8View : UserControl
         }
         else if (data.Type == "RX.ACTIVITY")
         {
-            if (AddBandDecode(data.Params, data.Value, rawFrame: true)) MarkRowsDirty(_band);
+            if (AddBandDecode(data.Params, data.Value, rawFrame: true)) MarkRowsDirty(_chat);
         }
         else if (data.Type == "RX.BAND_ACTIVITY" && data.Params.ValueKind == JsonValueKind.Object)
         {
             bool changed = false;
             foreach (var entry in data.Params.EnumerateObject())
                 changed |= AddBandDecode(entry.Value, Js8CallClient.Text(entry.Value, "TEXT"));
-            if (changed) MarkRowsDirty(_band);
+            if (changed) MarkRowsDirty(_chat);
         }
         else if (data.Type == "RX.DIRECTED" && Js8CallClient.DecodeReceived(data.Params, data.Value) is { } incoming)
         {
@@ -465,7 +511,7 @@ internal sealed class HfJs8View : UserControl
             if (!string.IsNullOrWhiteSpace(frame))
             {
                 if (!frame.StartsWith(incoming.From + ":", StringComparison.OrdinalIgnoreCase)) frame = $"{incoming.From}: {frame}";
-                if (AddBandDecode(data.Params, frame, directed: true)) MarkRowsDirty(_band);
+                if (AddBandDecode(data.Params, frame, directed: true)) MarkRowsDirty(_chat);
             }
             _store.HearJs8Stations([Heard(incoming.From, data.Params)]);
             MarkRowsDirty(_contacts);
@@ -479,7 +525,7 @@ internal sealed class HfJs8View : UserControl
                 if (Js8CallClient.Text(message, "type") is "READ" or "UNREAD" && message.TryGetProperty("params", out var fields) &&
                     Js8CallClient.DecodeReceived(fields) is { } stored)
                     changed |= StoreReceived(stored, notify: false);
-            if (changed) MarkRowsDirty(_inbox, _public);
+            if (changed) MarkRowsDirty(_inbox, _chat);
         }
     }
 
@@ -529,7 +575,7 @@ internal sealed class HfJs8View : UserControl
         if (_store.RecordJs8Received(incoming, publicChat ? HfMessageFormat.Js8Public : HfMessageFormat.Js8Direct) is not { } message) return false;
         if (notify)
         {
-            MarkRowsDirty(publicChat ? _public : _inbox);
+            MarkRowsDirty(publicChat ? _chat : _inbox);
             _received(message);
         }
         return true;
@@ -597,7 +643,7 @@ internal sealed class HfJs8View : UserControl
     {
         if (_broadcastTimer.Enabled)
         {
-            DisarmRepeatBroadcast();
+            DisarmSchedule(_broadcastTimer);
             SetActions();
             SetStatus("Broadcast repeat stopped. Use Stop TX to halt a transmission already queued.");
             return Task.CompletedTask;
@@ -619,25 +665,75 @@ internal sealed class HfJs8View : UserControl
         return Task.CompletedTask;
     }
 
-    private void DisarmRepeatBroadcast()
+    private Task ToggleHeartbeatAsync()
     {
-        _broadcastTimer.Stop();
-        _queueProbe?.Response.TrySetCanceled();
+        if (_heartbeatTimer.Enabled)
+        {
+            DisarmSchedule(_heartbeatTimer);
+            SetActions();
+            SetStatus("Heartbeats stopped.");
+            return Task.CompletedTask;
+        }
+        if (_settings.Station is not { } station || _client is not { } client || _callsign.Length == 0)
+            return Task.CompletedTask;
+        string command = Js8CallClient.ComposeHeartbeat(_callsign, station.Grid);
+        string prompt = $"Send {command} every {_settings.HeartbeatMinutes} minute(s) on {station.DialHz / 1_000_000m:0.000000} MHz?\n\nThe first attempt is after one interval.";
+        if (MessageBox.Show(this, prompt, "JS8 heartbeat", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+            MessageBoxDefaultButton.Button2) == DialogResult.Yes && ReferenceEquals(client, _client) && !_sending)
+        {
+            _heartbeatTimer.Interval = (int)TimeSpan.FromMinutes(_settings.HeartbeatMinutes).TotalMilliseconds;
+            _heartbeatTimer.Start();
+            SetActions();
+            SetStatus($"Heartbeats started. First attempt in {_settings.HeartbeatMinutes} minute(s).");
+        }
+        return Task.CompletedTask;
     }
 
-    private async Task RepeatBroadcastAsync()
+    private void DisarmSchedule(System.Windows.Forms.Timer timer)
     {
-        if (!_broadcastTimer.Enabled || _settings.BroadcastSchedule is not { } schedule || _sending ||
-            _client is not { } client || _lifetime is not { } lifetime || _callsign.Length == 0) return;
+        timer.Stop();
+        if (_queueProbe is { } probe && probe.Timer == timer) probe.Response.TrySetCanceled();
+    }
+
+    private void StopSchedules()
+    {
+        DisarmSchedule(_broadcastTimer);
+        DisarmSchedule(_heartbeatTimer);
+    }
+
+    private Task RepeatBroadcastAsync()
+    {
+        if (_settings.BroadcastSchedule is not { } schedule) return Task.CompletedTask;
+        string group = _settings.PublicGroup;
+        string command = Js8CallClient.Compose(group, schedule.Text, publicMessage: true);
+        return SendScheduledAsync(_broadcastTimer, "Scheduled broadcast", (client, token) =>
+            _store.SubmitJs8Async(_callsign, group, schedule.Text, HfMessageFormat.Js8Public,
+                () => client.RequestAsync("TX.SEND_MESSAGE", command, token), scheduled: true));
+    }
+
+    private Task SendHeartbeatAsync()
+    {
+        if (!_heartbeatTimer.Enabled || _settings.Station is not { } station || _callsign.Length == 0)
+            return Task.CompletedTask;
+        string command = Js8CallClient.ComposeHeartbeat(_callsign, station.Grid);
+        return SendScheduledAsync(_heartbeatTimer, "Heartbeat", (client, token) =>
+            client.RequestAsync("TX.SEND_MESSAGE", command, token));
+    }
+
+    private async Task SendScheduledAsync(System.Windows.Forms.Timer timer, string activity,
+        Func<Js8CallClient, CancellationToken, Task> send)
+    {
+        if (!timer.Enabled || _sending || _client is not { } client ||
+            _lifetime is not { } lifetime || _callsign.Length == 0) return;
         if (_activity.Text != "RX")
         {
-            SetStatus("Scheduled broadcast skipped while the modem was busy.");
+            SetStatus($"{activity} skipped while the modem was busy.");
             return;
         }
         _sending = true;
         SetActions();
-        string group = _settings.PublicGroup, call = _callsign;
-        var request = (Id: client.ReserveRequestId(), Response: new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously));
+        var request = (Id: client.ReserveRequestId(),
+            Response: new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously), Timer: timer);
         _queueProbe = request;
         try
         {
@@ -645,42 +741,40 @@ internal sealed class HfJs8View : UserControl
             deadline.CancelAfter(TimeSpan.FromSeconds(3));
             await client.RequestAsync("TX.GET_QUEUE_DEPTH", "", deadline.Token, requestId: request.Id);
             int depth = await request.Response.Task.WaitAsync(deadline.Token);
-            if (!_broadcastTimer.Enabled || !ReferenceEquals(client, _client) || !ReferenceEquals(lifetime, _lifetime)) return;
+            if (!timer.Enabled || !ReferenceEquals(client, _client) || !ReferenceEquals(lifetime, _lifetime)) return;
             if (depth != 0 || _activity.Text != "RX")
             {
-                SetStatus("Scheduled broadcast skipped while the modem was busy.");
+                SetStatus($"{activity} skipped while the modem was busy.");
                 return;
             }
-            string command = Js8CallClient.Compose(group, schedule.Text, publicMessage: true);
-            await _store.SubmitJs8Async(call, group, schedule.Text, HfMessageFormat.Js8Public,
-                () => client.RequestAsync("TX.SEND_MESSAGE", command, lifetime.Token), scheduled: true);
-            SetStatus("Scheduled broadcast submitted to the modem.");
+            await send(client, lifetime.Token);
+            SetStatus($"{activity} submitted to the modem.");
         }
         catch (OperationCanceledException)
         {
-            if (!IsDisposed && _broadcastTimer.Enabled)
-                SetStatus("Scheduled broadcast could not be confirmed. Check the modem status.");
+            if (!IsDisposed && timer.Enabled)
+                SetStatus($"{activity} could not be confirmed. Check the modem status.");
         }
         catch (Exception error) when (error is IOException or SocketException or InvalidOperationException or Microsoft.Data.Sqlite.SqliteException)
         {
-            SetStatus($"Scheduled broadcast could not be confirmed. {error.Message}");
+            SetStatus($"{activity} could not be confirmed. {error.Message}");
         }
         finally
         {
             _queueProbe = null;
             _sending = false;
-            if (!IsDisposed) { MarkRowsDirty(_public); SetActions(); }
+            if (!IsDisposed) { MarkRowsDirty(_chat); SetActions(); }
         }
     }
 
     private async Task ConfigureAsync()
     {
         if (_sending || _activity.Text == "TX active") { SetStatus("Wait for transmission to finish before changing HFLink settings."); return; }
-        if (_broadcastTimer.Enabled)
+        if (_broadcastTimer.Enabled || _heartbeatTimer.Enabled)
         {
-            DisarmRepeatBroadcast();
+            StopSchedules();
             SetActions();
-            SetStatus("Broadcast repeat stopped while editing station settings.");
+            SetStatus("Scheduled transmissions stopped while editing station settings.");
         }
         using var dialog = new HfJs8SettingsDialog(_settings,
             _store.Messages(1, LegacyFormats).Count > 0 ? ShowLegacyHistory : null);
@@ -697,7 +791,7 @@ internal sealed class HfJs8View : UserControl
 
     private async Task StopTransmissionAsync()
     {
-        DisarmRepeatBroadcast();
+        StopSchedules();
         SetActions();
         if (_client is not { } client || _lifetime is null || _callsign.Length == 0) return;
         await client.RequestAsync("RIG.TX_HALT", "", _lifetime.Token);
@@ -707,11 +801,11 @@ internal sealed class HfJs8View : UserControl
     private async Task SetDialAsync()
     {
         if (_settings.Station is not { } station || _sending || _activity.Text == "TX active") return;
-        if (_broadcastTimer.Enabled)
+        if (_broadcastTimer.Enabled || _heartbeatTimer.Enabled)
         {
-            DisarmRepeatBroadcast();
+            StopSchedules();
             SetActions();
-            SetStatus("Broadcast repeat stopped before changing the dial.");
+            SetStatus("Scheduled transmissions stopped before changing the dial.");
         }
         using var dialog = new Form { Text = "HFLink dial frequency", StartPosition = FormStartPosition.CenterParent,
             FormBorderStyle = FormBorderStyle.FixedDialog, ClientSize = new Size(405, 106), MaximizeBox = false, MinimizeBox = false };
@@ -794,9 +888,11 @@ internal sealed class HfJs8View : UserControl
     public void SelectMessage(HfMessage message, bool clearFilter)
     {
         bool isPublic = message.Format == HfMessageFormat.Js8Public;
-        _tabs.SelectedTab = isPublic ? _public : _inbox;
+        _tabs.SelectedTab = isPublic ? _chat : _inbox;
+        if (isPublic && clearFilter) _chatSearch.Clear();
         RefreshVisibleRows();
-        (isPublic ? _publicRows : _inboxRows).SelectItem(message.Id);
+        if (isPublic) _chatRows.SelectItem(message.Id);
+        else _inboxRows.SelectItem(message.Id);
     }
 
     private void ComposeTo(string callsign)
@@ -816,15 +912,20 @@ internal sealed class HfJs8View : UserControl
         _dial.Enabled = _settings.Station is not null && _activity.Text != "TX active" && !_sending;
         _dial.Text = _settings.Station is { } station ? $"Dial {station.DialHz / 1_000_000m:0.0000} MHz…" : "Dial…";
         bool inbox = _tabs.SelectedTab == _inbox;
-        bool publicChat = _tabs.SelectedTab == _public;
+        bool publicChat = _tabs.SelectedTab == _chat;
         bool relay = available && _settings.Relay.Length > 0 && _settings.Relay != _callsign;
         _target.Visible = inbox || publicChat;
         bool commandDestination = Js8CallClient.TryCall(_destination.Text, out string call) && _commandContacts.Contains(call);
         _target.Text = publicChat ? $"To {_settings.PublicGroup}" : commandDestination ? "To (Command)" : "To";
         _repeatBroadcast.Enabled = _broadcastTimer.Enabled || available && _settings.BroadcastSchedule is not null;
         _repeatBroadcast.Text = _broadcastTimer.Enabled ? "Stop repeat" : "Start repeat…";
-        _repeatStatus.Visible = _broadcastTimer.Enabled;
-        _repeatStatus.Text = $"Broadcast repeat on · {_settings.BroadcastSchedule?.Minutes} min";
+        _heartbeatButton.Enabled = _heartbeatTimer.Enabled || available && _settings.Station is not null;
+        _heartbeatButton.Text = _heartbeatTimer.Enabled ? "Stop heartbeat" : "Start heartbeat…";
+        _repeatStatus.Visible = _broadcastTimer.Enabled || _heartbeatTimer.Enabled;
+        _repeatStatus.Text = string.Join(" · ", new[] {
+            _broadcastTimer.Enabled ? $"Broadcast repeat on ({_settings.BroadcastSchedule?.Minutes} min)" : null,
+            _heartbeatTimer.Enabled ? $"Heartbeat on ({_settings.HeartbeatMinutes} min)" : null
+        }.OfType<string>());
         _destination.Visible = inbox;
         _draft.Visible = _send.Visible = _leaveAtRelay.Visible = inbox;
         _broadcastDraft.Visible = _broadcast.Visible = publicChat;
@@ -837,7 +938,7 @@ internal sealed class HfJs8View : UserControl
 
     private void SetStatus(string text) { if (!IsDisposed) _status.Text = text; }
 
-    private TabPage MessageTab(HfMessageFormat format) => format == HfMessageFormat.Js8Public ? _public : _inbox;
+    private TabPage MessageTab(HfMessageFormat format) => format == HfMessageFormat.Js8Public ? _chat : _inbox;
 
     private void MarkRowsDirty(params TabPage[] tabs)
     {
@@ -852,8 +953,7 @@ internal sealed class HfJs8View : UserControl
         try
         {
             if (tab == _inbox) _inboxRows.SetItems(_store.Messages(-1, [HfMessageFormat.Js8Direct, HfMessageFormat.Js8Relay]));
-            else if (tab == _public) _publicRows.SetItems(_store.Messages(-1, [HfMessageFormat.Js8Public]));
-            else if (tab == _band) _bandRows.SetItems(Js8BandTransmissions.Assemble(_store.LoadJs8BandActivity(_bandRowsToShow)));
+            else if (tab == _chat) RefreshChatRows();
             else if (tab == _contacts) RefreshContactRows();
         }
         catch (Microsoft.Data.Sqlite.SqliteException error)
@@ -861,6 +961,27 @@ internal sealed class HfJs8View : UserControl
             _dirtyTabs.Add(tab);
             SetStatus($"Could not load HFLink history. {error.Message}");
         }
+    }
+
+    private void RefreshChatRows()
+    {
+        string query = _chatSearch.Text.Trim();
+        var activity = Js8BandTransmissions.Assemble(_store.LoadJs8BandActivity(query.Length == 0 ? _bandRowsToShow : -1));
+        var byTime = activity.ToLookup(row => row.Time.ToUnixTimeSeconds());
+        var matched = new HashSet<Js8BandDecode>();
+        var broadcasts = _store.Messages(-1, [HfMessageFormat.Js8Public]).Select(message =>
+        {
+            var decode = message.Incoming ? byTime[message.Created.ToUnixTimeSeconds()].FirstOrDefault(row =>
+                row.Text.StartsWith(message.From + ":", StringComparison.OrdinalIgnoreCase) &&
+                row.Text.Contains(message.Text, StringComparison.OrdinalIgnoreCase)) : null;
+            if (decode is not null) matched.Add(decode);
+            return new ChatRow(decode, message);
+        }).ToArray();
+        var rows = broadcasts.Concat(activity.Where(row => !matched.Contains(row)).Select(row => new ChatRow(row, null)))
+            .Where(row => (!_hideHeartbeats || row.Message is not null || !Heartbeat.IsMatch(row.Text)) &&
+                (query.Length == 0 || row.Text.Contains(query, StringComparison.OrdinalIgnoreCase)))
+            .OrderByDescending(row => row.Time);
+        _chatRows.SetItems((query.Length == 0 ? rows : rows.Take(_bandRowsToShow)).ToArray());
     }
 
     private void SaveCommandContact(string callsign, bool enabled)
@@ -917,11 +1038,8 @@ internal sealed class HfJs8View : UserControl
 
     private Button DeleteButton(HfVirtualGrid<HfMessage> grid, IWin32Window? owner = null, Action? refresh = null) => Button("Delete message…", () =>
     {
-        if (grid.SelectedItem is { } message &&
-            MessageBox.Show(owner ?? this, "Delete this message from HFLink on this PC?", "Delete HFLink message",
-                MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
+        if (grid.SelectedItem is { } message && ConfirmDelete(message, owner ?? this))
         {
-            _store.DeleteMessage(message);
             if (refresh is not null) refresh();
             else
             {
@@ -931,6 +1049,16 @@ internal sealed class HfJs8View : UserControl
         }
         return Task.CompletedTask;
     });
+
+    private bool ConfirmDelete(HfMessage message, IWin32Window owner, bool publicBroadcast = false)
+    {
+        string prompt = publicBroadcast ? "Delete this saved broadcast? The band decode can still appear in Chat." :
+            "Delete this message from HFLink on this PC?";
+        if (MessageBox.Show(owner, prompt, "Delete HFLink message",
+            MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return false;
+        _store.DeleteMessage(message);
+        return true;
+    }
 
     private Button Button(string text, Func<Task> action)
     {
@@ -949,8 +1077,9 @@ internal sealed class HfJs8View : UserControl
     {
         if (disposing)
         {
-            DisarmRepeatBroadcast();
+            StopSchedules();
             _broadcastTimer.Dispose();
+            _heartbeatTimer.Dispose();
             _rowRefresh.Dispose();
             _installerDownload?.Cancel();
             _lifetime?.Cancel();
