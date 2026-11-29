@@ -1,10 +1,14 @@
 import L from 'leaflet';
 import { leafletLayer } from 'protomaps-leaflet';
+import { addWorldMap, countryAt } from './hflink-world-map.mjs';
 
 const status = document.getElementById('status');
 const position = document.getElementById('position');
 const mapElement = document.getElementById('map');
-const map = L.map(mapElement, { worldCopyJump: true }).setView([20, 0], 2);
+const worldMaxZoom = 8;
+const map = L.map(mapElement, { worldCopyJump: true, minZoom: 1, maxZoom: worldMaxZoom }).setView([20, 0], 2);
+const countryLabels = addWorldMap(map);
+status.textContent = 'Offline world map';
 const markers = L.featureGroup().addTo(map);
 const stations = new Map();
 let selected = null;
@@ -17,7 +21,7 @@ const selectedMarker = { radius: 10, color: '#181300', weight: 3, fillColor: '#f
 function fitContacts() {
   map.invalidateSize({ pan: false });
   if (stations.size) {
-    map.fitBounds(markers.getBounds(), { padding: [28, 28], maxZoom: 8, animate: false });
+    map.fitBounds(markers.getBounds(), { padding: [28, 28], maxZoom: 6, animate: false });
     fitted = true;
   }
 }
@@ -28,10 +32,10 @@ function showSelection(center) {
     entry.marker.setStyle(selectedMarker).bringToFront();
     if (center) {
       map.invalidateSize({ pan: false });
-      map.setView(entry.marker.getLatLng(), entry.grid.length >= 6 ? 10 : 8, { animate: false });
+      map.setView(entry.marker.getLatLng(), entry.grid.length >= 6 ? 7 : 6, { animate: false });
     }
     entry.marker.openTooltip();
-    position.textContent = `${selected} · ${entry.grid} · approximate grid centre`;
+    position.textContent = [selected, entry.grid, entry.country, 'approximate grid centre'].filter(Boolean).join(' · ');
   } else if (selected) {
     position.textContent = `${selected} · no Maidenhead locator reported`;
   } else {
@@ -67,7 +71,7 @@ window.chrome.webview.addEventListener('message', ({ data }) => {
     if (current) markers.removeLayer(current.marker);
     const marker = L.circleMarker([latitude, longitude], { ...regularMarker, className: 'hf-contact-marker' })
       .bindTooltip(name).addTo(markers);
-    stations.set(callsign, { grid, marker });
+    stations.set(callsign, { grid, marker, country: countryAt(marker.getLatLng()) });
   }
   if (!fitted && !selected) fitContacts();
   showSelection(stations.get(selected) !== previous);
@@ -79,18 +83,27 @@ try {
   const response = await fetch('offline-map');
   if (!response.ok) throw new Error();
   const info = await response.json();
-  if (!info.available) {
-    status.textContent = 'Select an offline map in Command’s map settings to show a basemap.';
-  } else {
+  if (info.available) {
     const maxZoom = info.maxZoom ?? 15;
     const tiles = info.format === 'pmtiles'
       ? leafletLayer({ url: new URL('offline-map.pmtiles', location.href).href, flavor: 'light',
           lang: 'en', maxZoom: 22, maxDataZoom: maxZoom, attribution: '© OpenStreetMap contributors · Protomaps' })
       : L.tileLayer(new URL('offline-tile/', location.href).href + '{z}/{x}/{y}',
           { maxZoom: 22, maxNativeZoom: maxZoom, attribution: 'Offline MBTiles · see map provider attribution' });
-    tiles.addTo(map).bringToBack();
-    status.textContent = info.name;
+    L.control.layers(undefined, { 'Regional offline map': tiles }).addTo(map);
+    map.on('overlayadd', ({ layer }) => {
+      if (layer !== tiles) return;
+      map.setMaxZoom(22);
+      countryLabels.remove();
+      status.textContent = info.name;
+    });
+    map.on('overlayremove', ({ layer }) => {
+      if (layer !== tiles) return;
+      map.setMaxZoom(worldMaxZoom);
+      countryLabels.addTo(map);
+      status.textContent = 'Offline world map';
+    });
   }
 } catch {
-  status.textContent = 'The offline basemap could not be loaded.';
+  status.textContent = 'Offline world map · regional map unavailable';
 }

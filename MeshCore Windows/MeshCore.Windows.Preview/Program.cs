@@ -1109,7 +1109,7 @@ internal sealed class PreviewWindow : Form
         bool hearsBand = band.Rows.Count == 2 && (string?)band.Rows[0].Cells[4].Value == "M0ABC: G1XYZ MSG HEARD ON BAND ♢";
         tabs.SelectedIndex = 3;
         using var stations = JsonDocument.Parse("""
-            {"M0ABC":{"GRID":"IO91","SNR":-16},"G1XYZ":{"GRID":"IO75","SNR":-12},"G3XYZ":{"SNR":-18}}
+            {"M0ABC":{"GRID":"IO91","SNR":-16},"G1XYZ":{"GRID":"IO86","SNR":-12},"VK2ABC":{"GRID":"QF46","SNR":-12},"G3XYZ":{"SNR":-18}}
             """);
         view.HandleApiMessage(new("RX.CALL_ACTIVITY", "", stations.RootElement));
         bool heardContact = commandContact.Visible && commandContact.Enabled && !commandContact.Checked;
@@ -1137,16 +1137,20 @@ internal sealed class PreviewWindow : Form
             return false;
         }
 
-        const string all = "document.querySelectorAll('.hf-contact-marker').length===2 && document.getElementById('position')?.textContent.includes('1 without a locator')";
-        if (!await WaitForAsync(all) || list.Rows.Count != 3) return false;
+        const string all = "document.querySelectorAll('.hf-contact-marker').length===3 && document.getElementById('position')?.textContent.includes('1 without a locator')";
+        if (!await WaitForAsync(all) || list.Rows.Count != 4 ||
+            !await WaitForAsync("document.getElementById('status')?.textContent.includes('Offline world map') && !!document.querySelector('.leaflet-hfWorld-pane canvas')")) return false;
 
         var target = list.Rows.Cast<DataGridViewRow>().Single(row => (string?)row.Cells[0].Value == "G1XYZ");
         if (ReferenceEquals(list.CurrentCell, target.Cells[0]))
             list.CurrentCell = list.Rows.Cast<DataGridViewRow>().First(row => row != target).Cells[0];
         list.CurrentCell = target.Cells[0];
-        if (!await WaitForAsync("document.querySelectorAll('.hf-contact-marker').length===2 && document.getElementById('position')?.textContent.includes('G1XYZ · IO75') && document.querySelector('.leaflet-tooltip')?.textContent.includes('G1XYZ')"))
+        if (!await WaitForAsync("document.querySelectorAll('.hf-contact-marker').length===3 && document.getElementById('position')?.textContent.includes('G1XYZ · IO86 · Scotland') && document.querySelector('.leaflet-tooltip')?.textContent.includes('G1XYZ')"))
             return false;
 
+        if (!await WaitForAsync("[...document.querySelectorAll('.hf-country-label')].some(label => label.textContent === 'Scotland')")) return false;
+        list.CurrentCell = list.Rows.Cast<DataGridViewRow>().Single(row => (string?)row.Cells[0].Value == "VK2ABC").Cells[0];
+        if (!await WaitForAsync("document.getElementById('position')?.textContent.includes('VK2ABC · QF46 · Australia')")) return false;
         list.CurrentCell = list.Rows.Cast<DataGridViewRow>().Single(row => (string?)row.Cells[0].Value == "G3XYZ").Cells[0];
         if (!await WaitForAsync("document.getElementById('position')?.textContent.includes('G3XYZ · no Maidenhead locator')")) return false;
         showAll.PerformClick();

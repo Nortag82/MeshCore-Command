@@ -41,6 +41,7 @@ await writeFile(join(output, 'hflink-contacts-map.html'), `<!doctype html><html 
 <title>HFLink contact map</title><style>${leafletCss}
 html,body{height:100%;margin:0;background:#0b1218;color:#e8f2fa;font:14px Segoe UI,sans-serif}
 body{display:flex;flex-direction:column}#map{flex:1;min-height:0;background:#14232e}#status,#position{margin:0;padding:4px 10px}#status{color:#a7bac9;font-size:12px}
+.hf-country-label span{display:block;width:max-content;color:#f0f5f6;font:600 11px/1.2 Segoe UI,sans-serif;text-shadow:0 1px 2px #101a23,0 0 3px #101a23;transform:translate(-50%,-50%)}
 </style><p id="position" role="status">No HF contacts heard yet</p><p id="status"></p><div id="map" aria-label="HFLink contacts map"></div>
 <script type="module">${mapJs.outputFiles[0].text}</script></html>`);
 console.log(`Native WebUI built: ${Buffer.byteLength(html)} bytes.`);
