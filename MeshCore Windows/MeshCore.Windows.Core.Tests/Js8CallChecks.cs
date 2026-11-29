@@ -83,6 +83,24 @@ internal static class Js8CallChecks
             link.SaveJs8Drafts(new("G1XYZ", "DRAFT DIRECT", "DRAFT PUBLIC"));
             var band = new Js8BandDecode(incoming.Time, 14_078_000, 1590, -12, "G1XYZ: G2XYZ HEARD");
             Check(link.SaveJs8BandDecode(band) && !link.SaveJs8BandDecode(band), "Band decodes deduplicate");
+            Check(link.SaveJs8BandDecode(band with { Bits = 1, Speed = 1 }) &&
+                link.LoadJs8BandActivity(1).Single().Bits == 1, "A live frame upgrades an earlier polling snapshot");
+            var emissions = new[]
+            {
+                band with { Text = "G1XYZ: G2XYZ HEL", Bits = 1, Speed = 1 },
+                band with { Time = band.Time.AddSeconds(5), Text = "OTHER STATION", Offset = 1660, Bits = 3, Speed = 1 },
+                band with { Time = band.Time.AddSeconds(10), Text = "LO ", Offset = 1591, Bits = 0, Speed = 1 },
+                band with { Time = band.Time.AddSeconds(20), Text = "WORLD", Offset = 1589, Bits = 2, Speed = 1 },
+                band with { Time = band.Time.AddSeconds(30), Text = "NEW TRANSMISSION", Bits = 3, Speed = 1 }
+            };
+            var assembled = Js8BandTransmissions.Assemble(emissions.Reverse());
+            Check(assembled.Select(row => row.Text).SequenceEqual(["NEW TRANSMISSION", "G1XYZ: G2XYZ HELLO WORLD", "OTHER STATION"]),
+                "JS8 bursts retain split words and stay separate by signal and first/last flags");
+            Check(Js8BandTransmissions.Assemble([emissions[0], emissions[3]]).Single().Text.Contains(" … WORLD"),
+                "Missing bursts remain visible as a gap");
+            Check(Js8BandTransmissions.Assemble(emissions.Append(band with { Directed = true, Text = "G1XYZ: G2XYZ HELLO WORLD ♢" }))
+                .Select(row => row.Text).SequenceEqual(["NEW TRANSMISSION", "G1XYZ: G2XYZ HELLO WORLD ♢", "OTHER STATION"]),
+                "Completed directed text replaces the matching grouped raw transmission");
             Check(link.RecordJs8Received(incoming, HfMessageFormat.Js8Direct) is not null &&
                 link.RecordJs8Received(incoming, HfMessageFormat.Js8Direct) is null, "Repeat receives and inbox refreshes deduplicate");
             await link.SubmitJs8Async("M0ABC", "G1XYZ", "HELLO", HfMessageFormat.Js8Direct, () => Task.CompletedTask);
@@ -94,7 +112,7 @@ internal static class Js8CallChecks
                 reopened.Js8Settings().BroadcastSchedule == new Js8BroadcastSchedule("ON AIR", 15),
                 "Command contact flags and repeat settings persist");
             Check(reopened.Js8Settings().Relay == "G2XYZ" && reopened.HeardStations(false).Single() is { Callsign: "G1XYZ", Grid: "IO91" } &&
-                reopened.LoadJs8BandActivity(250).Single() == band && reopened.LoadJs8Drafts().Broadcast == "DRAFT PUBLIC" &&
+                reopened.LoadJs8BandActivity(250).Single() == (band with { Bits = 1, Speed = 1 }) && reopened.LoadJs8Drafts().Broadcast == "DRAFT PUBLIC" &&
                 reopened.Messages().Any(message => message is { Status: HfStatus.Submitted, Delivered: null }),
                 "JS8 history, contact grids, settings and drafts persist and submission never claims delivery");
         }

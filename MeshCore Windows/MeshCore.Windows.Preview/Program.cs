@@ -1099,13 +1099,24 @@ internal sealed class PreviewWindow : Form
         bool separate = tabs.SelectedIndex == 1 && !direct.Visible && broadcast.Visible && sendBroadcast.Visible &&
             !sendBroadcast.Enabled && broadcast.Text.Length == 0;
         broadcast.Text = "PUBLIC DRAFT";
+        var endpoint = "{0.0.0.00000000}.{01234567-89AB-CDEF-0123-456789ABCDEF}";
+        var audioSettings = new Js8LinkSettings(Station: new("M0ABC", "IO91", endpoint, endpoint, "VOX", "", .2m, 0, 1500, false,
+            TxAudioAttenuationDb: 24));
+        string profile = Path.Combine(dataDirectory, "synthetic-js8.ini");
+        Js8ManagedModem.WriteProfile(profile, audioSettings, 2442);
+        if (!File.ReadAllLines(profile).Contains("OutAttenuation=240")) return false;
         using var heard = JsonDocument.Parse("""{"OFFSET":1039,"DIAL":14078000,"SNR":-17,"UTC":1769740328005,"FROM":"M0ABC","TO":"G1XYZ","CMD":" MSG","TEXT":"G1XYZ MSG HEARD ON BAND ♢"}""");
         using var snapshot = JsonDocument.Parse("""{"499":{"OFFSET":499,"DIAL":14078000,"SNR":-16,"UTC":1769740328000,"TEXT":"G2XYZ: @HB HEARTBEAT IO91 ♢"}}""");
         view.HandleApiMessage(new("RX.BAND_ACTIVITY", "", snapshot.RootElement));
         view.HandleApiMessage(new("RX.BAND_ACTIVITY", "", snapshot.RootElement));
         view.HandleApiMessage(new("RX.DIRECTED", "G1XYZ MSG HEARD ON BAND ♢", heard.RootElement));
+        using var burstStart = JsonDocument.Parse("""{"DIAL":14078000,"OFFSET":1700,"SNR":-15,"UTC":1769740330000,"SPEED":1,"BITS":1}""");
+        using var burstEnd = JsonDocument.Parse("""{"DIAL":14078000,"OFFSET":1701,"SNR":-14,"UTC":1769740340000,"SPEED":1,"BITS":2}""");
+        view.HandleApiMessage(new("RX.ACTIVITY", "G3XYZ: G1XYZ HEL", burstStart.RootElement));
+        view.HandleApiMessage(new("RX.ACTIVITY", "LO WORLD", burstEnd.RootElement));
         tabs.SelectedIndex = 2;
-        bool hearsBand = band.Rows.Count == 2 && (string?)band.Rows[0].Cells[4].Value == "M0ABC: G1XYZ MSG HEARD ON BAND ♢";
+        bool hearsBand = band.Rows.Count == 3 && (string?)band.Rows[0].Cells[4].Value == "G3XYZ: G1XYZ HELLO WORLD" &&
+            (string?)band.Rows[1].Cells[4].Value == "M0ABC: G1XYZ MSG HEARD ON BAND ♢";
         tabs.SelectedIndex = 3;
         using var stations = JsonDocument.Parse("""
             {"M0ABC":{"GRID":"IO91","SNR":-16},"G1XYZ":{"GRID":"IO86","SNR":-12},"VK2ABC":{"GRID":"QF46","SNR":-12},"G3XYZ":{"SNR":-18}}

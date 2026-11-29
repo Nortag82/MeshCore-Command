@@ -34,7 +34,7 @@ public sealed record Js8LinkSettings(int Port = 2442, string PublicGroup = "@ALL
 
 public sealed record Js8StationSettings(string Callsign, string Grid, string Input, string Output, string Ptt,
     string SerialPort, decimal TxDelay, int Speed, int Offset, bool AutoReply,
-    int DialHz = 14_078_000, string CatPort = "", int CatBaud = 4800)
+    int DialHz = 14_078_000, string CatPort = "", int CatBaud = 4800, int TxAudioAttenuationDb = 0)
 {
     public Js8StationSettings Validate()
     {
@@ -53,6 +53,7 @@ public sealed record Js8StationSettings(string Callsign, string Grid, string Inp
             throw new ArgumentException("Select the FT-450 CAT port. RTS or DTR PTT needs a separate port when CAT is enabled.");
         if (DialHz is < 100_000 or > 56_000_000 || CatBaud is not (4800 or 9600 or 19200 or 38400))
             throw new ArgumentException("Check the dial frequency and CAT baud rate.");
+        if (TxAudioAttenuationDb is < 0 or > 45) throw new ArgumentException("Choose TX audio attenuation between 0 and 45 dB.");
         if (TxDelay is < 0.1m or > 2m || Speed is not (0 or 1 or 2 or 4 or 8) || Offset is < 100 or > 3500)
             throw new ArgumentException("Check the JS8 transmission delay, speed and audio offset.");
         return this with { Callsign = callsign, Grid = grid, SerialPort = Ptt is "RTS" or "DTR" ? serial : "", CatPort = cat };

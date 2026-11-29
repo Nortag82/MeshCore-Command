@@ -28,9 +28,13 @@ To repeat a broadcast, set **Repeat broadcast text** and **Repeat interval (minu
 
 If the native decoder is available, open **HF Lab** in HFLink to decode a WAV or to start a separate receive-only decode using the HFLink audio input. [Native decoder details](../MeshCore%20Windows/Js8Native/README.md)
 
-**Band activity** shows recent decoded traffic with time, frequency, audio offset and SNR. It includes heartbeats and conversations between other stations. Use **Public** for broadcasts and **Inbox** for messages addressed to you.
+**Band activity** shows recent transmissions with time, frequency, audio offset and SNR. It joins live frames marked by the modem and shows gaps when pieces are missing. Older rows saved before frame metadata was recorded can still appear as separate bursts. It includes heartbeats and conversations between other stations. Use **Public** for broadcasts and **Inbox** for messages addressed to you.
 
 HFLink keeps Inbox, Public and Band activity history on this PC. **Show earlier activity** loads another page of band decodes. Direct and public drafts are restored after you leave and reopen HFLink.
+
+## TX audio level
+
+Open **HFLink → Settings → TX audio level**. Move left to reduce the output sent to the radio, or right to increase it. **0 dB** is full modem audio. Command applies the saved level when it restarts the managed modem. The slider controls audio drive and does not read the radio’s ALC meter.
 
 ## Dial frequency
 

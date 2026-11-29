@@ -12,10 +12,10 @@ public sealed record HfMessage(Guid Id, string From, string To, string Text, str
     HfMessageFormat Format = HfMessageFormat.HfLink);
 public sealed record HfAudit(DateTimeOffset Time, string Actor, string Event, Guid? Message);
 public sealed record HfHeardStation(string Callsign, DateTimeOffset LastHeard, HfMessageFormat LastFormat, bool Simulated, string Grid = "");
-public sealed record Js8BandDecode(DateTimeOffset Time, int? Dial, int Offset, int? Snr, string Text)
+public sealed record Js8BandDecode(DateTimeOffset Time, int? Dial, int Offset, int? Snr, string Text, int? Bits = null, int? Speed = null, bool Directed = false)
 {
     internal string Key => Convert.ToHexString(SHA256.HashData(
-        Encoding.UTF8.GetBytes(FormattableString.Invariant($"{Time.ToUnixTimeMilliseconds()}\n{Dial}\n{Offset}\n{Text}"))));
+        Encoding.UTF8.GetBytes(FormattableString.Invariant($"{Time.ToUnixTimeMilliseconds()}\n{Dial}\n{Offset}\n{Text.Trim()}"))));
 }
 public sealed record Js8Drafts(string Destination = "", string Direct = "", string Broadcast = "");
 
@@ -156,7 +156,7 @@ public sealed class HfLink
     {
         using var command = db.CreateCommand();
         command.Transaction = transaction;
-        command.CommandText = "INSERT OR IGNORE INTO js8_band (id,time_ms,value) VALUES ($id,$time,$value)";
+        command.CommandText = "INSERT INTO js8_band (id,time_ms,value) VALUES ($id,$time,$value) ON CONFLICT(id) DO UPDATE SET value=excluded.value WHERE json_extract(js8_band.value,'$.Bits') IS NULL AND json_extract(excluded.value,'$.Bits') IS NOT NULL";
         command.Parameters.AddWithValue("$id", decode.Key);
         command.Parameters.AddWithValue("$time", decode.Time.ToUnixTimeMilliseconds());
         command.Parameters.AddWithValue("$value", JsonSerializer.Serialize(decode));

@@ -43,6 +43,14 @@ internal sealed class HfJs8SettingsDialog : Form
         var speed = Choices(Speeds);
         speed.SelectedItem = Speeds.Single(item => item.Value == (station?.Speed ?? 0));
         var offset = new NumericUpDown { Minimum = 100, Maximum = 3500, Value = station?.Offset ?? 1500, Increment = 10 };
+        var txAudio = new TrackBar { Minimum = 0, Maximum = 45, TickFrequency = 5, Value = 45 - (station?.TxAudioAttenuationDb ?? 0),
+            AutoSize = false, Height = 32, Width = 260, AccessibleName = "TX audio level" };
+        var txAudioValue = new Label { AutoSize = true, Anchor = AnchorStyles.Left };
+        void ShowTxLevel() => txAudioValue.Text = txAudio.Value == 45 ? "0 dB (full audio)" : $"−{45 - txAudio.Value} dB";
+        txAudio.ValueChanged += (_, _) => ShowTxLevel();
+        ShowTxLevel();
+        var txAudioControl = new FlowLayoutPanel { AutoSize = true };
+        txAudioControl.Controls.AddRange([txAudio, txAudioValue]);
         var group = new TextBox { Text = settings.PublicGroup, MaxLength = 9 };
         var relay = new TextBox { Text = settings.Relay, MaxLength = 15 };
         var auto = new CheckBox { Text = "Allow JS8Call to transmit automatic replies", AutoSize = true, Checked = station?.AutoReply ?? false };
@@ -53,7 +61,7 @@ internal sealed class HfJs8SettingsDialog : Form
             ("Station callsign", call), ("Maidenhead locator", grid), ("Radio audio input", input), ("Radio audio output", output),
             ("PTT method", ptt), ("PTT COM port", serial), ("FT-450 CAT COM port", cat), ("CAT baud rate", baud),
             ("Dial frequency (MHz)", dial), ("PTT delay (seconds)", delay), ("JS8 speed", speed),
-            ("Transmit audio offset (Hz)", offset), ("Public group", group), ("Inbox relay callsign", relay), ("Automatic replies", auto),
+            ("Transmit audio offset (Hz)", offset), ("TX audio level", txAudioControl), ("Public group", group), ("Inbox relay callsign", relay), ("Automatic replies", auto),
             ("Repeat broadcast text", repeatText), ("Repeat interval (minutes)", repeatMinutes)
         })
         {
@@ -83,7 +91,7 @@ internal sealed class HfJs8SettingsDialog : Form
                     BroadcastSchedule = string.IsNullOrWhiteSpace(repeatText.Text) ? null : new(repeatText.Text, (int)repeatMinutes.Value),
                     Station = new(call.Text, grid.Text, (input.SelectedItem as Device)?.Id ?? "", (output.SelectedItem as Device)?.Id ?? "",
                         ptt.SelectedItem as string ?? "", serial.Text, delay.Value, ((Speed)speed.SelectedItem!).Value, (int)offset.Value, auto.Checked,
-                        (int)(dial.Value * 1_000_000), cat.Text, (int)baud.SelectedItem!) }).Validate();
+                        (int)(dial.Value * 1_000_000), cat.Text, (int)baud.SelectedItem!, 45 - txAudio.Value) }).Validate();
                 DialogResult = DialogResult.OK;
             }
             catch (ArgumentException error) { MessageBox.Show(this, error.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); }

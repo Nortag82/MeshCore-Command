@@ -29,7 +29,7 @@ internal sealed class HfJs8View : UserControl
     private sealed record ContactRow(HfHeardStation Station, int? Snr);
     private readonly HfVirtualGrid<HfMessage> _inboxRows = MessageGrid(), _publicRows = MessageGrid(), _historyRows = MessageGrid();
     private readonly HfVirtualGrid<ContactRow> _contactRows;
-    private readonly HfVirtualGrid<Js8BandDecode> _bandRows = new(row => row,
+    private readonly HfVirtualGrid<Js8BandDecode> _bandRows = new(row => (row.Time, row.Dial, row.Offset, row.Speed, row.Directed),
         ("Time", row => row.Time.ToLocalTime().ToString("HH:mm:ss")),
         ("Dial", row => row.Dial is { } dial ? $"{dial / 1_000_000m:0.000000} MHz" : ""),
         ("Offset", row => $"{row.Offset} Hz"), ("SNR", row => row.Snr is { } snr ? $"{snr} dB" : ""), ("Decoded text", row => row.Text));
@@ -450,7 +450,7 @@ internal sealed class HfJs8View : UserControl
         }
         else if (data.Type == "RX.ACTIVITY")
         {
-            if (AddBandDecode(data.Params, data.Value)) MarkRowsDirty(_band);
+            if (AddBandDecode(data.Params, data.Value, rawFrame: true)) MarkRowsDirty(_band);
         }
         else if (data.Type == "RX.BAND_ACTIVITY" && data.Params.ValueKind == JsonValueKind.Object)
         {
@@ -465,7 +465,7 @@ internal sealed class HfJs8View : UserControl
             if (!string.IsNullOrWhiteSpace(frame))
             {
                 if (!frame.StartsWith(incoming.From + ":", StringComparison.OrdinalIgnoreCase)) frame = $"{incoming.From}: {frame}";
-                if (AddBandDecode(data.Params, frame)) MarkRowsDirty(_band);
+                if (AddBandDecode(data.Params, frame, directed: true)) MarkRowsDirty(_band);
             }
             _store.HearJs8Stations([Heard(incoming.From, data.Params)]);
             MarkRowsDirty(_contacts);
@@ -483,12 +483,12 @@ internal sealed class HfJs8View : UserControl
         }
     }
 
-    private bool AddBandDecode(JsonElement parameters, string text)
+    private bool AddBandDecode(JsonElement parameters, string text, bool rawFrame = false, bool directed = false)
     {
-        text = text.Trim();
-        if (text.Length == 0 || Js8CallClient.Number(parameters, "OFFSET") is not int offset) return false;
+        if (string.IsNullOrWhiteSpace(text) || Js8CallClient.Number(parameters, "OFFSET") is not int offset) return false;
         return _store.SaveJs8BandDecode(new(Js8CallClient.Time(parameters), Js8CallClient.Number(parameters, "DIAL"),
-            offset, Js8CallClient.Number(parameters, "SNR"), text));
+            offset, Js8CallClient.Number(parameters, "SNR"), rawFrame ? text : text.Trim(),
+            rawFrame ? Js8CallClient.Number(parameters, "BITS") : null, Js8CallClient.Number(parameters, "SPEED"), directed));
     }
 
     private HfHeardStation Heard(string call, JsonElement parameters)
@@ -675,7 +675,7 @@ internal sealed class HfJs8View : UserControl
 
     private async Task ConfigureAsync()
     {
-        if (_sending) return;
+        if (_sending || _activity.Text == "TX active") { SetStatus("Wait for transmission to finish before changing HFLink settings."); return; }
         if (_broadcastTimer.Enabled)
         {
             DisarmRepeatBroadcast();
@@ -684,6 +684,7 @@ internal sealed class HfJs8View : UserControl
         }
         using var dialog = new HfJs8SettingsDialog(_settings);
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        if (_sending || _activity.Text == "TX active") { SetStatus("Wait for transmission to finish before changing HFLink settings."); return; }
         await StopAsync();
         _store.SaveJs8Settings(dialog.Settings);
         _settings = dialog.Settings;
@@ -858,7 +859,7 @@ internal sealed class HfJs8View : UserControl
             else if (tab == _public) _publicRows.SetItems(_store.Messages(-1, [HfMessageFormat.Js8Public]));
             else if (tab == _history) _historyRows.SetItems(_store.Messages(-1,
                 [HfMessageFormat.HfLink, HfMessageFormat.MercuryChat, HfMessageFormat.MercuryBroadcast]));
-            else if (tab == _band) _bandRows.SetItems(_store.LoadJs8BandActivity(_bandRowsToShow));
+            else if (tab == _band) _bandRows.SetItems(Js8BandTransmissions.Assemble(_store.LoadJs8BandActivity(_bandRowsToShow)));
             else if (tab == _contacts) RefreshContactRows();
         }
         catch (Microsoft.Data.Sqlite.SqliteException error)

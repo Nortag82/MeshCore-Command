@@ -97,6 +97,7 @@ internal sealed class Js8ManagedModem
             SubMode={station.Speed}
             Freq={station.Offset}
             DialFreq={station.DialHz}
+            OutAttenuation={station.TxAudioAttenuationDb * 10}
             """));
     }
 
