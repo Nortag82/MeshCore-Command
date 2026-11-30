@@ -40,7 +40,7 @@ The **TX audio level** slider is at the top of **HFLink → Settings**. Move lef
 
 ## Dial frequency
 
-Use **Dial…** in HFLink to set the modem dial frequency in MHz. If you use manual tuning, set the radio to the same frequency. On an FT-450 with a serial cable attached to its CAT jack, set the **FT-450 CAT COM port** and match the radio's CAT baud rate in HFLink Settings. Once the modem connects, use **Dial…** to request a retune and check the radio's display. If the CAT and PTT interfaces share the same port, choose **CAT** PTT. RTS/DTR PTT can use a separate COM port.
+In **HFLink → Settings**, choose a **JS8Call band** to fill in its standard USB dial frequency. **Dial frequency (MHz)** also accepts a custom value. Use **Dial…** on the toolbar for a quick manual frequency change. If you use manual tuning, set the radio to the same frequency. On an FT-450 with a serial cable attached to its CAT jack, set the **FT-450 CAT COM port** and match the radio's CAT baud rate in HFLink Settings. Once the modem connects, use **Dial…** to request a retune and check the radio's display. If the CAT and PTT interfaces share the same port, choose **CAT** PTT. RTS/DTR PTT can use a separate COM port.
 
 ## Relay inbox
 

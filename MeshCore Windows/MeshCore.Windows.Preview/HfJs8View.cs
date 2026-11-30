@@ -33,7 +33,7 @@ internal sealed class HfJs8View : UserControl
     private readonly Label _repeatStatus = new() { AutoSize = true, Visible = false, Anchor = AnchorStyles.Left };
     private QueueProbe? _queueProbe;
     private readonly Action<HfMessage> _received;
-    private readonly TabControl _tabs = new() { Dock = DockStyle.Fill };
+    private readonly TabControl _tabs = new HfLinkTheme.Tabs { Dock = DockStyle.Fill };
     private readonly TabPage _inbox = new("Inbox"), _chat = new("Chat"), _contacts = new("Contacts");
     private readonly TextBox _chatSearch = new() { Name = "hfLinkChatSearchText", Width = 240, Visible = false,
         AccessibleName = "Search Chat", PlaceholderText = "Search saved Chat" };
@@ -51,6 +51,12 @@ internal sealed class HfJs8View : UserControl
     private const string CommandContactColumn = "hfLinkCommandContact";
     private sealed record ContactRow(HfHeardStation Station, int? Snr);
     private readonly HfVirtualGrid<HfMessage> _inboxRows = MessageGrid();
+    private readonly TextBox _inboxBody = new()
+    {
+        Name = "hfLinkInboxBody", AccessibleName = "Selected message", Dock = DockStyle.Fill,
+        Multiline = true, ReadOnly = true, WordWrap = true, ScrollBars = ScrollBars.Vertical,
+        Height = 84, PlaceholderText = "Select a message to read it."
+    };
     private readonly HfVirtualGrid<ContactRow> _contactRows;
     private readonly HfVirtualGrid<ChatRow> _chatRows = new(row => row.Key,
         ("Time", row => row.Time.ToLocalTime().ToString("HH:mm:ss")),
@@ -63,7 +69,7 @@ internal sealed class HfJs8View : UserControl
     private readonly TextBox _destination = new() { Width = 120, MaxLength = 15, AccessibleName = "Destination callsign" };
     private readonly TextBox _draft = new() { Width = 400, MaxLength = 180, AccessibleName = "JS8 message" };
     private readonly TextBox _broadcastDraft = new() { Width = 400, MaxLength = 180, AccessibleName = "Broadcast message" };
-    private readonly Label _status = new() { AutoSize = true };
+    private readonly Label _status = new() { AutoSize = true, Margin = new Padding(3, 3, 3, 7) };
     private readonly Label _activity = new() { AutoSize = true, Anchor = AnchorStyles.Left };
     private readonly Label _target = new() { Text = "To", AutoSize = true, Anchor = AnchorStyles.Left };
     private readonly Button _send, _broadcast, _leaveAtRelay, _checkRelay, _retrieve;
@@ -136,8 +142,14 @@ internal sealed class HfJs8View : UserControl
         _heartbeatNow = Button("HB Now", SendHeartbeatNowAsync);
         _heartbeatNow.Name = "hfLinkHeartbeatNow";
         _heartbeatNow.AccessibleDescription = "Send one JS8 heartbeat on the current dial frequency.";
-        var toolbar = Row(back, new Label { Text = "HFLink", AutoSize = true, Anchor = AnchorStyles.Left },
-            openBroadcast, settings, _dial, _heartbeatButton, _heartbeatNow, _installJs8, _waterfallToggle, _activity, _stopTx);
+        var title = new Label
+        {
+            Text = "HFLink", AutoSize = true, Anchor = AnchorStyles.Left,
+            Font = new Font("Segoe UI", 14, FontStyle.Bold), Margin = new Padding(8, 0, 14, 0)
+        };
+        var toolbar = Row(back, title, openBroadcast, settings, _dial, _heartbeatButton, _heartbeatNow, _installJs8,
+            _waterfallToggle, _activity, _stopTx);
+        toolbar.Margin = new Padding(0, 0, 0, 5);
         toolbar.Controls.Add(_repeatStatus);
         layout.Controls.Add(toolbar, 0, 0);
         layout.Controls.Add(_status, 0, 1);
@@ -161,7 +173,15 @@ internal sealed class HfJs8View : UserControl
             if (_inboxRows.SelectedItem is { } message && message.Incoming) ComposeTo(message.From);
             return Task.CompletedTask;
         });
-        AddGrid(_inbox, _inboxRows, Row(reply, _checkRelay, _retrieve, DeleteButton(_inboxRows)));
+        _inboxRows.Name = "hfLinkInbox";
+        _inboxRows.CurrentCellChanged += (_, _) => _inboxBody.Text = _inboxRows.SelectedItem?.Text ?? "";
+        var inboxFooter = new TableLayoutPanel { AutoSize = true, ColumnCount = 1, RowCount = 2 };
+        inboxFooter.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        inboxFooter.RowStyles.Add(new RowStyle(SizeType.Absolute, _inboxBody.Height + _inboxBody.Margin.Vertical));
+        inboxFooter.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        inboxFooter.Controls.Add(_inboxBody, 0, 0);
+        inboxFooter.Controls.Add(Row(reply, _checkRelay, _retrieve, DeleteButton(_inboxRows)), 0, 1);
+        AddGrid(_inbox, _inboxRows, inboxFooter);
         _repeatBroadcast = Button("Start repeat…", ToggleRepeatBroadcastAsync);
         _repeatBroadcast.Name = "hfLinkRepeatBroadcast";
         _broadcastTimer.Tick += async (_, _) => await RepeatBroadcastAsync();
@@ -275,8 +295,8 @@ internal sealed class HfJs8View : UserControl
             split.Controls.Add(_contactMap, 1, 0);
             _contacts.Controls.Add(split);
         }
-        _send = Button("Send direct…", () => SendAsync(publicChat: false));
-        _broadcast = Button("Broadcast…", () => SendAsync(publicChat: true));
+        _send = Button("Send direct…", () => SendAsync(publicChat: false), primary: true);
+        _broadcast = Button("Broadcast…", () => SendAsync(publicChat: true), primary: true);
         _broadcast.Name = "hfLinkSendBroadcast";
         _broadcastDraft.Name = "hfLinkBroadcastDraft";
         _draft.Name = "hfLinkDirectDraft";
@@ -582,7 +602,7 @@ internal sealed class HfJs8View : UserControl
             }
             if (incoming.Command is "YES" or "NO") return false;
         }
-        if (publicChat && incoming.Command is not ("" or "MSG" or "CQ")) return false;
+        if (incoming.Command is not ("" or "MSG") && !(publicChat && incoming.Command == "CQ")) return false;
         if (incoming.Text.Length == 0) return false;
         if (_store.RecordJs8Received(incoming, publicChat ? HfMessageFormat.Js8Public : HfMessageFormat.Js8Direct) is not { } message) return false;
         if (notify)
@@ -970,7 +990,11 @@ internal sealed class HfJs8View : UserControl
         if (!Visible || _tabs.SelectedTab is not { } tab || !_dirtyTabs.Remove(tab)) return;
         try
         {
-            if (tab == _inbox) _inboxRows.SetItems(_store.Messages(-1, [HfMessageFormat.Js8Direct, HfMessageFormat.Js8Relay]));
+            if (tab == _inbox)
+            {
+                _inboxRows.SetItems(_store.Js8InboxMessages());
+                _inboxBody.Text = _inboxRows.SelectedItem?.Text ?? "";
+            }
             else if (tab == _chat) RefreshChatRows();
             else if (tab == _contacts) RefreshContactRows();
         }
@@ -1078,9 +1102,9 @@ internal sealed class HfJs8View : UserControl
         return true;
     }
 
-    private Button Button(string text, Func<Task> action)
+    private Button Button(string text, Func<Task> action, bool primary = false)
     {
-        var button = new HfLinkTheme.ActionButton { Text = text, AutoSize = true };
+        var button = new HfLinkTheme.ActionButton { Text = text, AutoSize = true, Primary = primary };
         button.Click += async (_, _) =>
         {
             try { await action(); }

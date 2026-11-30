@@ -8,6 +8,18 @@ internal sealed class HfJs8SettingsDialog : Form
 {
     private sealed record Device(string Id, string Name) { public override string ToString() => Name; }
     private sealed record Speed(int Value, string Name) { public override string ToString() => Name; }
+    private sealed record BandPreset(string Band, decimal Mhz)
+    {
+        public override string ToString() => $"{Band}  ·  {Mhz:0.000#} MHz";
+    }
+
+    // JS8Call 3.0.3 defaults within HFLink's supported dial range.
+    private static readonly BandPreset[] Bands =
+    [
+        new("160 m", 1.8435m), new("80 m", 3.578m), new("60 m", 5.363m), new("40 m", 7.078m),
+        new("30 m", 10.130m), new("20 m", 14.078m), new("17 m", 18.104m), new("15 m", 21.078m),
+        new("12 m", 24.922m), new("10 m", 28.078m), new("6 m", 50.318m)
+    ];
     private static readonly Speed[] Speeds = [new(0, "Normal"), new(4, "Slow"), new(1, "Fast"), new(2, "Turbo"), new(8, "Ultra")];
     internal Js8LinkSettings Settings { get; private set; }
 
@@ -17,12 +29,16 @@ internal sealed class HfJs8SettingsDialog : Form
         var station = settings.Station;
         Text = "HFLink settings";
         StartPosition = FormStartPosition.CenterParent;
-        FormBorderStyle = FormBorderStyle.FixedDialog;
-        MaximizeBox = MinimizeBox = false;
+        FormBorderStyle = FormBorderStyle.Sizable;
+        MinimizeBox = false;
         Font = new Font("Segoe UI", 10);
-        ClientSize = new Size(660, 640);
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(18), ColumnCount = 2, AutoScroll = true };
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 195));
+        ClientSize = new Size(780, 800);
+        var layout = new TableLayoutPanel
+        {
+            Name = "hfLinkSettingsFields", Dock = DockStyle.Fill, Padding = new Padding(22, 14, 22, 8),
+            ColumnCount = 2, AutoScroll = true
+        };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 220));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         var call = new TextBox { Text = station?.Callsign ?? "", MaxLength = 15 };
         var grid = new TextBox { Text = station?.Grid ?? "", MaxLength = 6 };
@@ -39,6 +55,20 @@ internal sealed class HfJs8SettingsDialog : Form
         var baud = Choices([4800, 9600, 19200, 38400]);
         baud.SelectedItem = station?.CatBaud ?? 4800;
         var dial = DialInput(station?.DialHz ?? 14_078_000);
+        dial.Name = "hfLinkSettingsDial";
+        var band = Choices(["Custom frequency", .. Bands]);
+        band.Name = "hfLinkBandPreset";
+        void MatchBand()
+        {
+            int index = Array.FindIndex(Bands, preset => preset.Mhz == dial.Value);
+            band.SelectedIndex = index + 1;
+        }
+        MatchBand();
+        band.SelectedIndexChanged += (_, _) =>
+        {
+            if (band.SelectedItem is BandPreset preset) dial.Value = preset.Mhz;
+        };
+        dial.ValueChanged += (_, _) => MatchBand();
         var delay = new NumericUpDown { Minimum = .1m, Maximum = 2, Value = station?.TxDelay ?? .2m, DecimalPlaces = 2, Increment = .05m };
         var speed = Choices(Speeds);
         speed.SelectedItem = Speeds.Single(item => item.Value == (station?.Speed ?? 0));
@@ -61,7 +91,7 @@ internal sealed class HfJs8SettingsDialog : Form
         {
             ("TX audio level", txAudioControl), ("Station callsign", call), ("Maidenhead locator", grid), ("Radio audio input", input), ("Radio audio output", output),
             ("PTT method", ptt), ("PTT COM port", serial), ("FT-450 CAT COM port", cat), ("CAT baud rate", baud),
-            ("Dial frequency (MHz)", dial), ("PTT delay (seconds)", delay), ("JS8 speed", speed),
+            ("JS8Call band", band), ("Dial frequency (MHz)", dial), ("PTT delay (seconds)", delay), ("JS8 speed", speed),
             ("Transmit audio offset (Hz)", offset), ("Public group", group), ("Inbox relay callsign", relay), ("Automatic replies", auto),
             ("Repeat broadcast text", repeatText), ("Repeat interval (minutes)", repeatMinutes), ("Heartbeat interval (minutes)", heartbeatMinutes)
         })
@@ -76,9 +106,9 @@ internal sealed class HfJs8SettingsDialog : Form
         var note = new Label { Text = "Leave CAT port blank for manual tuning. Set USB mode on the radio.\nStart repeating broadcasts from Chat. Heartbeat controls are on the HFLink toolbar.", AutoSize = true, Margin = new Padding(3, 8, 3, 4) };
         layout.Controls.Add(note);
         layout.SetColumnSpan(note, 2);
-        var save = new HfLinkTheme.ActionButton { Text = "Save and start modem", AutoSize = true };
+        var save = new HfLinkTheme.ActionButton { Text = "Save and start modem", AutoSize = true, Primary = true };
         var cancel = new HfLinkTheme.ActionButton { Text = "Cancel", AutoSize = true, DialogResult = DialogResult.Cancel };
-        var actions = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill };
+        var actions = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Bottom, Padding = new Padding(19, 6, 19, 10) };
         actions.Controls.AddRange([save, cancel]);
         if (openArchive is not null)
         {
@@ -86,9 +116,8 @@ internal sealed class HfJs8SettingsDialog : Form
             archive.Click += (_, _) => openArchive(this);
             actions.Controls.Add(archive);
         }
-        layout.Controls.Add(actions);
-        layout.SetColumnSpan(actions, 2);
         Controls.Add(layout);
+        Controls.Add(actions);
         CancelButton = cancel;
         AcceptButton = save;
         save.Click += (_, _) =>
@@ -106,6 +135,14 @@ internal sealed class HfJs8SettingsDialog : Form
             catch (ArgumentException error) { MessageBox.Show(this, error.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
         };
         HfLinkTheme.Apply(this);
+    }
+
+    protected override void OnLoad(EventArgs e)
+    {
+        var area = Screen.FromControl(Owner ?? this).WorkingArea;
+        Size = new Size(Math.Min(Width, area.Width), Math.Min(Height, area.Height));
+        MinimumSize = new Size(Math.Min(660, area.Width), Math.Min(440, area.Height));
+        base.OnLoad(e);
     }
 
     internal static NumericUpDown DialInput(int hz) => new()

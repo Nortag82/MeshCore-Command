@@ -1045,6 +1045,8 @@ internal sealed class PreviewWindow : Form
                 directory = _hfLinkTestDirectory;
                 var fixture = new HfLink(Path.Combine(directory, "hflink-native.sqlite3"));
                 fixture.SaveStation(new HfStation("M0ABC"));
+                const string device = "{0.0.0.00000000}.{01234567-89AB-CDEF-0123-456789ABCDEF}";
+                fixture.SaveJs8Settings(new(Station: new("M0ABC", "IO91", device, device, "VOX", "", .2m, 0, 1500, false)));
                 fixture.Queue("G1XYZ", "Example message from the local operator");
             }
             var map = _server is not null && _web.CoreWebView2 is { } core
@@ -1112,7 +1114,22 @@ internal sealed class PreviewWindow : Form
         using (var settingsDialog = new HfJs8SettingsDialog(audioSettings))
         {
             if (settingsDialog.Controls.Find("hfLinkTxAudioLevel", true).SingleOrDefault() is not TrackBar { Value: 21 } slider ||
-                slider.Parent?.Parent is not TableLayoutPanel table || table.GetRow(slider.Parent) != 0) return false;
+                slider.Parent?.Parent is not TableLayoutPanel table || table.GetRow(slider.Parent) != 0 ||
+                settingsDialog.Controls.Find("hfLinkBandPreset", true).SingleOrDefault() is not ComboBox bands ||
+                settingsDialog.Controls.Find("hfLinkSettingsDial", true).SingleOrDefault() is not NumericUpDown dial ||
+                bands.Items.Count != 12 || bands.SelectedIndex != 6 ||
+                settingsDialog.AcceptButton is not Control save || save.Parent?.Dock != DockStyle.Bottom) return false;
+            decimal[] expectedFrequencies = [1.8435m, 3.578m, 5.363m, 7.078m, 10.130m, 14.078m,
+                18.104m, 21.078m, 24.922m, 28.078m, 50.318m];
+            for (int index = 0; index < expectedFrequencies.Length; index++)
+            {
+                bands.SelectedIndex = index + 1;
+                if (dial.Value != expectedFrequencies[index]) return false;
+            }
+            dial.Value = 7.0795m;
+            if (bands.SelectedIndex != 0 || dial.Value != 7.0795m) return false;
+            dial.Value = 7.078m;
+            if (bands.SelectedIndex != 4) return false;
         }
         Js8ManagedModem.WriteProfile(profile, audioSettings, 2442);
         if (!File.ReadAllLines(profile).Contains("OutAttenuation=240")) return false;
@@ -1146,8 +1163,28 @@ internal sealed class PreviewWindow : Form
             """);
         view.HandleApiMessage(new("RX.CALL_ACTIVITY", "", stations.RootElement));
         bool mapWorks = await CheckHfContactsMapAsync(view, dataDirectory);
+        view.HandleApiMessage(new("STATION.CALLSIGN", "M0ABC", default));
+        using var report = JsonDocument.Parse("""{"FROM":"G1XYZ","TO":"M0ABC","CMD":" HEARTBEAT SNR","TEXT":"M0ABC HEARTBEAT SNR -08 ♢","OFFSET":1200,"UTC":1769740350007}""");
+        view.HandleApiMessage(new("RX.DIRECTED", "M0ABC HEARTBEAT SNR -08 ♢", report.RootElement));
+        var earlier = DateTimeOffset.FromUnixTimeMilliseconds(1769740349509);
+        fixture.RecordJs8Received(new("G1XYZ", "M0ABC", "-11", "HEARTBEAT SNR", earlier, null), HfMessageFormat.Js8Direct);
+        fixture.SaveJs8BandDecode(new(earlier, 14078000, 1200, -13, "G1XYZ: M0ABC HEARTBEAT SNR -11 ♢", Directed: true));
+        using var directMessage = JsonDocument.Parse("""{"FROM":"G1XYZ","TO":"M0ABC","CMD":" MSG","TEXT":"M0ABC MSG -08 ♢","OFFSET":1200,"UTC":1769740360000}""");
+        view.HandleApiMessage(new("RX.DIRECTED", "M0ABC MSG -08 ♢", directMessage.RootElement));
+        using var modemInbox = JsonDocument.Parse("""{"MESSAGES":[{"type":"UNREAD","params":{"FROM":"G2XYZ","TO":"M0ABC","CMD":" MSG ","TEXT":"MESSAGE SAVED BY JS8CALL","UTC":"2026-01-30 05:53:00"}}]}""");
+        view.HandleApiMessage(new("INBOX.MESSAGES", "", modemInbox.RootElement));
         tabs.SelectedIndex = tabs.TabCount - 1;
-        return separate && hearsBand && filtered && findsText && mapWorks && band.VirtualMode &&
+        bool readsInbox = false;
+        if (view.Controls.Find("hfLinkInbox", true).SingleOrDefault() is DataGridView { RowCount: 2 } inbox &&
+            view.Controls.Find("hfLinkInboxBody", true).SingleOrDefault() is TextBox { Multiline: true, ReadOnly: true } body)
+        {
+            inbox.CurrentCell = inbox.Rows[0].Cells[0];
+            bool readsStored = body.Text == "MESSAGE SAVED BY JS8CALL";
+            inbox.CurrentCell = inbox.Rows[1].Cells[0];
+            readsInbox = readsStored && body.Text == "-08" &&
+                fixture.LoadJs8BandActivity(-1).Any(row => row.Text == "G1XYZ: M0ABC HEARTBEAT SNR -08 ♢");
+        }
+        return separate && hearsBand && filtered && findsText && mapWorks && readsInbox && band.VirtualMode &&
             !broadcast.Visible && direct.Visible && direct.Text == "DIRECT DRAFT";
     }
 

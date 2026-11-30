@@ -426,7 +426,13 @@ public sealed class HfLink
         }
     }
 
-    public IReadOnlyList<HfMessage> Messages(int limit, IReadOnlyList<HfMessageFormat> formats)
+    public IReadOnlyList<HfMessage> Js8InboxMessages() =>
+        Messages(-1, [HfMessageFormat.Js8Direct, HfMessageFormat.Js8Relay], filterLegacyReports: true);
+
+    public IReadOnlyList<HfMessage> Messages(int limit, IReadOnlyList<HfMessageFormat> formats) =>
+        Messages(limit, formats, filterLegacyReports: false);
+
+    private IReadOnlyList<HfMessage> Messages(int limit, IReadOnlyList<HfMessageFormat> formats, bool filterLegacyReports)
     {
         if (formats.Count == 0) return [];
         lock (_gate)
@@ -439,7 +445,28 @@ public sealed class HfLink
                 parameters[index] = $"$format{index}";
                 query.Parameters.AddWithValue(parameters[index], (int)formats[index]);
             }
-            query.CommandText = $"SELECT value FROM messages WHERE COALESCE(json_extract(value, '$.Format'), $legacy) IN ({string.Join(", ", parameters)}) ORDER BY rowid DESC LIMIT $limit";
+            query.CommandText = $"SELECT value FROM messages WHERE COALESCE(json_extract(value, '$.Format'), $legacy) IN ({string.Join(", ", parameters)})";
+            // Older versions saved report bodies without their command. Match the original directed frame
+            // before hiding a row so a real message containing only a number is still readable.
+            if (filterLegacyReports)
+            {
+                query.CommandText += """
+                     AND NOT (
+                        json_extract(messages.value, '$.Incoming') = 1 AND EXISTS (
+                            SELECT 1 FROM js8_band
+                            WHERE time_ms = CAST(ROUND(unixepoch(json_extract(messages.value, '$.Created'), 'subsec') * 1000) AS INTEGER)
+                            AND json_extract(js8_band.value, '$.Directed') = 1
+                            AND rtrim(json_extract(js8_band.value, '$.Text'), ' ♢♦…') COLLATE NOCASE IN (
+                                json_extract(messages.value, '$.From') || ': ' || json_extract(messages.value, '$.To')
+                                    || ' HEARTBEAT SNR ' || json_extract(messages.value, '$.Text'),
+                                json_extract(messages.value, '$.From') || ': ' || json_extract(messages.value, '$.To')
+                                    || ' SNR ' || json_extract(messages.value, '$.Text')
+                            )
+                        )
+                     )
+                    """;
+            }
+            query.CommandText += " ORDER BY rowid DESC LIMIT $limit";
             query.Parameters.AddWithValue("$legacy", (int)HfMessageFormat.HfLink);
             query.Parameters.AddWithValue("$limit", limit);
             using var reader = query.ExecuteReader();
