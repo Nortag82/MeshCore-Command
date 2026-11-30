@@ -10,6 +10,7 @@ public sealed record Js8PhyFrame(string Frame, int Type, double OffsetHz, int Sn
 public sealed class Js8PhyClient : IAsyncDisposable
 {
     public const string Upstream = "4c592bd9a034f18178a3e7179db92acb14939668";
+    public const string CleanUpstream = "bd6457e0bd4c3a10e74d1c1aaa5e86f67565168a";
     private const int Protocol = 1;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly Process _process;
@@ -18,7 +19,7 @@ public sealed class Js8PhyClient : IAsyncDisposable
     private Js8PhyClient(Process process) => _process = process;
     internal int ProcessId => _process.Id;
 
-    public static async Task<Js8PhyClient> OpenAsync(string executable, CancellationToken stop = default)
+    public static async Task<Js8PhyClient> OpenAsync(string executable, CancellationToken stop = default, bool useClean = false)
     {
         string path = Path.GetFullPath(executable);
         var start = new ProcessStartInfo(path)
@@ -38,7 +39,7 @@ public sealed class Js8PhyClient : IAsyncDisposable
         try
         {
             var status = await client.RequestAsync("status", null, 0, 0, null, 0, stop);
-            if (status.GetProperty("upstream").GetString() != Upstream || !status.GetProperty("fileOnly").GetBoolean() ||
+            if (status.GetProperty("upstream").GetString() != (useClean ? CleanUpstream : Upstream) || !status.GetProperty("fileOnly").GetBoolean() ||
                 status.GetProperty("sampleRate").GetInt32() != 12_000)
                 throw new InvalidDataException("Unexpected JS8 worker version or capabilities.");
             return client;
@@ -60,13 +61,21 @@ public sealed class Js8PhyClient : IAsyncDisposable
     public async Task EncodeWavAsync(string path, int mode, int offsetHz, string frame, int type, CancellationToken stop = default) =>
         await RequestAsync("encodeWav", Path.GetFullPath(path), mode, offsetHz, frame, type, stop);
 
+    public async Task<int> EncodeMessageAsync(string path, int mode, int offsetHz, string callsign, string grid,
+        string text, CancellationToken stop = default)
+    {
+        var reply = await RequestAsync("encodeMessage", Path.GetFullPath(path), mode, offsetHz, null, 0, stop,
+            callsign, grid, text);
+        return reply.GetProperty("frameCount").GetInt32();
+    }
+
     private async Task<JsonElement> RequestAsync(string operation, string? path, int mode, int offsetHz,
-        string? frame, int type, CancellationToken stop)
+        string? frame, int type, CancellationToken stop, string? callsign = null, string? grid = null, string? text = null)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop);
         deadline.CancelAfter(TimeSpan.FromSeconds(30));
         string id = (++_nextId).ToString(System.Globalization.CultureInfo.InvariantCulture);
-        string request = JsonSerializer.Serialize(new { protocol = Protocol, id, operation, path, mode, offsetHz, frame, type });
+        string request = JsonSerializer.Serialize(new { protocol = Protocol, id, operation, path, mode, offsetHz, frame, type, callsign, grid, text });
         try
         {
             await _process.StandardInput.WriteLineAsync(request.AsMemory(), deadline.Token);

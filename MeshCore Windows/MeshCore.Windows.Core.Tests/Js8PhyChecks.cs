@@ -63,11 +63,47 @@ internal static class Js8PhyChecks
             if (receiving.WorkerProcessId == failed.Id || !recovered.Any(frame => frame.Frame == expected))
                 throw new InvalidDataException("The live receive decoder failed to recover after the worker exited.");
             Console.WriteLine("The receive path decoded a UTC-aligned slot and recovered after forced worker exit.");
+            if (Environment.GetEnvironmentVariable("MCC_GFSK8_PHY") is { Length: > 0 } clean)
+                await CheckCleanAsync(clean, worker, directory.FullName, stop.Token);
         }
         finally
         {
             foreach (string wav in Directory.EnumerateFiles(directory.FullName)) File.Delete(wav);
             directory.Delete();
         }
+    }
+
+    private static async Task CheckCleanAsync(string executable, Js8PhyClient stock, string directory, CancellationToken stop)
+    {
+        await using var clean = await Js8PhyClient.OpenAsync(executable, stop, useClean: true);
+        foreach (int mode in new[] { 0, 4, 1, 2, 8 })
+        {
+            string reference = Path.Combine(directory, $"mode-{mode}.wav");
+            var decoded = await clean.DecodeWavAsync(reference, mode, 1500, stop);
+            if (!decoded.Any(frame => frame.Frame == "01ABab23CDcd" && frame.Type == 3))
+                throw new InvalidDataException($"gfsk8-modem-clean did not decode the stock JS8 frame in mode {mode}.");
+
+            string message = Path.Combine(directory, $"clean-{mode}.wav");
+            int count = await clean.EncodeMessageAsync(message, mode, 1500, "M0ABC", "IO91", "G1XYZ MSG HELLO", stop);
+            byte[] wav = await File.ReadAllBytesAsync(message, stop);
+            int slotBytes = new Js8ReceiveSlots(mode).PeriodSeconds * 12_000 * sizeof(short);
+            if (count < 1 || wav.Length != 44 + count * slotBytes) throw new InvalidDataException("Invalid gfsk8 transmit WAV.");
+            var received = new List<Js8PhyFrame>();
+            for (int index = 0; index < count; index++)
+            {
+                byte[] slot = new byte[44 + slotBytes];
+                wav.AsSpan(0, 44).CopyTo(slot);
+                System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(slot.AsSpan(4), 36 + slotBytes);
+                System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(slot.AsSpan(40), slotBytes);
+                wav.AsSpan(44 + index * slotBytes, slotBytes).CopyTo(slot.AsSpan(44));
+                string slotPath = Path.Combine(directory, $"clean-{mode}-{index}.wav");
+                await File.WriteAllBytesAsync(slotPath, slot, stop);
+                received.AddRange(await stock.DecodeWavAsync(slotPath, mode, 1500, stop));
+            }
+            if (!received.Any(frame => frame.From == "M0ABC" && frame.To == "G1XYZ") ||
+                !string.Concat(received.Select(frame => frame.Text)).Contains("HELLO", StringComparison.Ordinal))
+                throw new InvalidDataException($"The stock JS8 decoder did not recover the gfsk8 test message in mode {mode}.");
+        }
+        Console.WriteLine("gfsk8-modem-clean and the reference JS8Call PHY interoperated offline in all five modes.");
     }
 }

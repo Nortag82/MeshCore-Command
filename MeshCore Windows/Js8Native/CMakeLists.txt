@@ -34,3 +34,21 @@ target_compile_features(meshcore-js8-phy PRIVATE cxx_std_20)
 target_compile_definitions(meshcore-js8-phy PRIVATE NOMINMAX)
 target_include_directories(meshcore-js8-phy SYSTEM PRIVATE "${JS8_SOURCE}" "${FFTW_INCLUDE_DIR}")
 target_link_libraries(meshcore-js8-phy PRIVATE Qt6::Core Boost::headers "${FFTW_FLOAT_LIBRARY}")
+
+set(GFSK8_SOURCE "" CACHE PATH "Path to the pinned gfsk8-modem-clean checkout")
+if(GFSK8_SOURCE)
+    execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${GFSK8_SOURCE}" rev-parse HEAD
+        OUTPUT_VARIABLE clean_commit OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE clean_status)
+    execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${GFSK8_SOURCE}" diff --quiet HEAD --
+        RESULT_VARIABLE clean_modified)
+    if(NOT clean_status EQUAL 0 OR NOT clean_modified EQUAL 0 OR
+        NOT clean_commit STREQUAL "bd6457e0bd4c3a10e74d1c1aaa5e86f67565168a")
+        message(FATAL_ERROR "GFSK8_SOURCE must point to the clean, pinned gfsk8-modem-clean checkout.")
+    endif()
+    add_subdirectory("${GFSK8_SOURCE}" "${CMAKE_CURRENT_BINARY_DIR}/gfsk8" EXCLUDE_FROM_ALL)
+    add_executable(meshcore-gfsk8-phy clean.cpp)
+    target_compile_features(meshcore-gfsk8-phy PRIVATE cxx_std_20)
+    target_compile_definitions(meshcore-gfsk8-phy PRIVATE NOMINMAX)
+    target_include_directories(meshcore-gfsk8-phy SYSTEM PRIVATE "${GFSK8_SOURCE}/src")
+    target_link_libraries(meshcore-gfsk8-phy PRIVATE Qt6::Core gfsk8modem)
+endif()

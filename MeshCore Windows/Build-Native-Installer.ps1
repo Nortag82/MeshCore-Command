@@ -24,17 +24,22 @@ foreach ($file in $files) {
     $hashes[$relative] = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
 }
 if ($env:MCC_JS8_RUNTIME_DIR -and !$hashes.Contains('js8-phy/meshcore-js8-phy.exe')) { throw 'The installer package is missing the bundled JS8 worker.' }
-$package = Join-Path $artifacts 'installer-payload.zip'
+if ($env:MCC_GFSK8_PHY -and !$hashes.Contains('js8-phy/meshcore-gfsk8-phy.exe')) { throw 'The installer package is missing the bundled gfsk8 worker.' }
+$package = Join-Path $artifacts 'installer-payload.br'
 $stream = [IO.File]::Open($package, [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::None)
 try {
-    $zip = [IO.Compression.ZipArchive]::new($stream, [IO.Compression.ZipArchiveMode]::Create, $false)
+    # Compress the whole ZIP so the two modem workers fit the existing updater download limit.
+    $compression = [IO.Compression.BrotliCompressionOptions]::new()
+    $compression.Quality = 8
+    $brotli = [IO.Compression.BrotliStream]::new($stream, $compression, $true)
+    $zip = [IO.Compression.ZipArchive]::new($brotli, [IO.Compression.ZipArchiveMode]::Create, $false)
     try {
-        $manifest = $zip.CreateEntry('manifest.json')
+        $manifest = $zip.CreateEntry('manifest.json', [IO.Compression.CompressionLevel]::NoCompression)
         $writer = [IO.StreamWriter]::new($manifest.Open(), [Text.UTF8Encoding]::new($false))
         try { $writer.Write(([ordered]@{version=1;files=$hashes} | ConvertTo-Json -Depth 8 -Compress)) } finally { $writer.Dispose() }
         foreach ($file in $files) {
             $relative = [IO.Path]::GetRelativePath($source, $file.FullName).Replace('\','/')
-            [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $file.FullName, $relative, [IO.Compression.CompressionLevel]::Optimal) | Out-Null
+            [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $file.FullName, $relative, [IO.Compression.CompressionLevel]::NoCompression) | Out-Null
         }
     } finally { $zip.Dispose() }
 } finally { $stream.Dispose() }

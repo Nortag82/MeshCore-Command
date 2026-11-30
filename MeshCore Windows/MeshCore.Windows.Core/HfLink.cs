@@ -9,7 +9,12 @@ public enum HfStatus { AwaitingApproval, Sending, Sent, Delivered, Unconfirmed, 
 public sealed record HfMessage(Guid Id, string From, string To, string Text, string Requester, string RequesterCall,
     DateTimeOffset Created, DateTimeOffset Updated, bool Incoming, bool Simulated, HfStatus Status, string Detail = "",
     Guid Attempt = default, DateTimeOffset? Sent = null, DateTimeOffset? Delivered = null,
-    HfMessageFormat Format = HfMessageFormat.HfLink, bool Unread = false);
+    HfMessageFormat Format = HfMessageFormat.HfLink, bool Unread = false, int? Js8DialHz = null, string? Js8AckPeer = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool CanResendJs8 => !Incoming && Format == HfMessageFormat.Js8Direct &&
+        Status is HfStatus.Submitted or HfStatus.Unconfirmed or HfStatus.Failed;
+}
 public sealed record HfInboxUnread(int Count = 0, HfMessage? Latest = null);
 public sealed record HfAudit(DateTimeOffset Time, string Actor, string Event, Guid? Message);
 public sealed record HfHeardStation(string Callsign, DateTimeOffset LastHeard, HfMessageFormat LastFormat, bool Simulated, string Grid = "");
@@ -211,33 +216,89 @@ public sealed class HfLink
         }
     }
 
-    public async Task SubmitJs8Async(string from, string destination, string text, HfMessageFormat format, Func<Task> send, bool scheduled = false)
+    public async Task SubmitJs8Async(string from, string destination, string text, HfMessageFormat format, Func<Task> send,
+        bool scheduled = false, int? dialHz = null, string? ackPeer = null, Guid? resend = null)
     {
         var now = DateTimeOffset.UtcNow;
-        var message = new HfMessage(Guid.NewGuid(), from, destination, text, Operator, from, now, now,
-            false, false, HfStatus.Sending, Format: format);
+        HfMessage message;
         lock (_gate)
         {
             using var db = Open();
-            SaveMessage(db, message, Operator, scheduled ? "Scheduled JS8Call broadcast" : "JS8Call send approved");
+            if (resend is { } id)
+            {
+                message = Read<HfMessage>(db, "messages", id.ToString("D")) ?? throw new InvalidOperationException("This message is no longer available to resend.");
+                if (!message.CanResendJs8 || message.From != from || message.To != destination ||
+                    message.Text != text || format != HfMessageFormat.Js8Direct)
+                    throw new InvalidOperationException("This message is no longer available to resend.");
+                message = message with { Status = HfStatus.Sending, Detail = "", Updated = now, Js8DialHz = dialHz };
+            }
+            else
+            {
+                message = new(Guid.NewGuid(), from, destination, text, Operator, from, now, now,
+                    false, false, HfStatus.Sending, Format: format, Js8DialHz: dialHz, Js8AckPeer: ackPeer);
+            }
+            SaveMessage(db, message, Operator, resend.HasValue ? "JS8Call resend approved" :
+                scheduled ? "Scheduled JS8Call broadcast" : "JS8Call send approved");
         }
         try
         {
             await send();
-            lock (_gate)
-            {
-                using var db = Open();
-                SetStatus(db, message, HfStatus.Submitted, "Submitted to JS8Call for transmission.", Operator);
-            }
+            FinishJs8Submission(message.Id, HfStatus.Submitted, "Submitted to JS8Call for transmission.");
         }
         catch
         {
-            lock (_gate)
-            {
-                using var db = Open();
-                SetStatus(db, message, HfStatus.Unconfirmed, "The JS8Call submission could not be verified.", Operator);
-            }
+            FinishJs8Submission(message.Id, HfStatus.Unconfirmed, "The JS8Call submission could not be verified.");
             throw;
+        }
+    }
+
+    private void FinishJs8Submission(Guid id, HfStatus status, string detail)
+    {
+        lock (_gate)
+        {
+            using var db = Open();
+            if (Read<HfMessage>(db, "messages", id.ToString("D")) is { Status: HfStatus.Sending } message)
+                SetStatus(db, message, status, detail, Operator);
+        }
+    }
+
+    public HfMessage? AcknowledgeJs8(Js8Received received, int? dialHz)
+    {
+        if (received is not { Command: "ACK", Text.Length: 0 } || received.From == received.To) return null;
+        var earliest = received.Time.AddMinutes(-15);
+        lock (_gate)
+        {
+            using var db = Open();
+            using var query = db.CreateCommand();
+            query.CommandText = """
+                SELECT value FROM messages
+                WHERE json_extract(value, '$.Incoming') = 0
+                    AND json_extract(value, '$.Format') IN ($direct, $relay)
+                    AND json_extract(value, '$.From') = $local
+                    AND COALESCE(json_extract(value, '$.Js8AckPeer'), json_extract(value, '$.To')) = $peer
+                    AND julianday(json_extract(value, '$.Updated')) >= julianday($earliest)
+                """;
+            query.Parameters.AddWithValue("$direct", (int)HfMessageFormat.Js8Direct);
+            query.Parameters.AddWithValue("$relay", (int)HfMessageFormat.Js8Relay);
+            query.Parameters.AddWithValue("$local", received.To);
+            query.Parameters.AddWithValue("$peer", received.From);
+            query.Parameters.AddWithValue("$earliest", earliest.ToString("O"));
+            HfMessage? candidate = null;
+            using (var rows = query.ExecuteReader())
+                while (rows.Read())
+                {
+                    var message = JsonSerializer.Deserialize<HfMessage>(rows.GetString(0))!;
+                    if (dialHz.HasValue && message.Js8DialHz.HasValue && message.Js8DialHz != dialHz) continue;
+                    if (message.Delivered >= received.Time) return null;
+                    if (message.Updated > received.Time ||
+                        message.Status is not (HfStatus.Submitted or HfStatus.Sending or HfStatus.Unconfirmed)) continue;
+                    // Standard JS8 ACK carries callsigns but no message ID.
+                    if (message.Format != HfMessageFormat.Js8Direct || candidate is not null) return null;
+                    if (message.Status != HfStatus.Submitted) return null;
+                    candidate = message;
+                }
+            return candidate is null ? null : SetStatus(db, candidate with { Delivered = received.Time },
+                HfStatus.Delivered, $"JS8 ACK received from {received.From}.", Operator);
         }
     }
 
@@ -583,7 +644,7 @@ public sealed class HfLink
                 using var db = Open();
                 station = LoadStation(db);
                 CheckMode(station, allowLive);
-                message = GetMessage(db, id);
+                message = Read<HfMessage>(db, "messages", id.ToString("D")) ?? throw new InvalidOperationException("This message is no longer available to resend.");
                 if (message.Incoming || message.Status != HfStatus.AwaitingApproval)
                     throw new InvalidOperationException("Select a message awaiting approval.");
                 if (message.Simulated != station.Simulation || message.From != station.Callsign)

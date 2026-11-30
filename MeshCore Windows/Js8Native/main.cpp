@@ -2,6 +2,7 @@
 #include "JS8_Include/commons.h"
 #include "JS8_Mode/JS8.h"
 #include "JS8_Mode/DecodedText.h"
+#include "worker_io.h"
 
 #include <QCoreApplication>
 #include <QDataStream>
@@ -53,8 +54,6 @@ const Mode& selectedMode(const QJsonObject& request)
     return *mode;
 }
 
-void wavTag(QDataStream& stream, const char* tag) { stream.writeRawData(tag, 4); }
-
 void encodeWav(const QJsonObject& request, const Mode& mode)
 {
     const auto data = request.value("frame").toString().toLatin1();
@@ -77,59 +76,14 @@ void encodeWav(const QJsonObject& request, const Mode& mode)
         }
     }
 
-    QFile output(request.value("path").toString());
-    if (!output.open(QIODevice::WriteOnly | QIODevice::NewOnly))
-        throw std::runtime_error("Choose a new WAV file path.");
-    QDataStream stream(&output);
-    stream.setByteOrder(QDataStream::LittleEndian);
-    const auto bytes = quint32(samples.size() * sizeof(qint16));
-    wavTag(stream, "RIFF"); stream << quint32(36 + bytes); wavTag(stream, "WAVE");
-    wavTag(stream, "fmt "); stream << quint32(16) << quint16(1) << quint16(1)
-        << quint32(sampleRate) << quint32(sampleRate * 2) << quint16(2) << quint16(16);
-    wavTag(stream, "data"); stream << bytes;
-    for (auto value : samples) stream << value;
-    if (stream.status() != QDataStream::Ok || !output.flush())
-        throw std::runtime_error("Writing the WAV file failed.");
-}
-
-int readWav(const QString& path)
-{
-    QFile input(path);
-    if (!input.open(QIODevice::ReadOnly) || input.size() > 2 * JS8_RX_SAMPLE_SIZE + 65'536 ||
-        input.read(4) != "RIFF" || !input.seek(8) || input.read(4) != "WAVE")
-        throw std::invalid_argument("Choose a RIFF WAV file with at most 60 seconds of 12 kHz mono PCM16.");
-    QDataStream stream(&input);
-    stream.setByteOrder(QDataStream::LittleEndian);
-    bool compatible = false;
-    while (input.bytesAvailable() >= 8) {
-        const auto tag = input.read(4);
-        quint32 bytes = 0;
-        stream >> bytes;
-        const qint64 start = input.pos();
-        if (bytes > input.bytesAvailable()) break;
-        if (tag == "fmt " && bytes >= 16) {
-            quint16 codec, channels, block, bits;
-            quint32 rate, byteRate;
-            stream >> codec >> channels >> rate >> byteRate >> block >> bits;
-            compatible = codec == 1 && channels == 1 && rate == sampleRate && block == 2 && bits == 16;
-        }
-        if (tag == "data" && compatible && bytes > 0 && bytes % 2 == 0 && bytes / 2 <= JS8_RX_SAMPLE_SIZE) {
-            const int count = int(bytes / 2);
-            std::fill(std::begin(dec_data.d2), std::end(dec_data.d2), 0);
-            for (int i = 0; i < count; ++i) stream >> dec_data.d2[i];
-            if (stream.status() == QDataStream::Ok) return count;
-            break;
-        }
-        if (!input.seek(start + bytes + (bytes & 1))) break;
-    }
-    throw std::invalid_argument("WAV audio must be 12 kHz mono PCM16.");
+    WorkerIO::writeWav(request.value("path").toString(), samples);
 }
 
 QJsonArray decodeWav(const QJsonObject& request, const Mode& mode)
 {
     const int frequency = request.value("offsetHz").toInt(-1);
     if (frequency < 100 || frequency > 3500) throw std::invalid_argument("Expected an offset from 100 to 3500 Hz.");
-    const int count = readWav(request.value("path").toString());
+    const int count = WorkerIO::readWav(request.value("path").toString(), dec_data.d2);
     if (count > mode.seconds * sampleRate)
         throw std::invalid_argument("Supply one slot of audio for the selected mode.");
     dec_data.params = {};
@@ -176,24 +130,4 @@ QJsonObject handle(const QJsonObject& request)
 }
 } // namespace
 
-int main(int argc, char** argv)
-{
-    QCoreApplication app(argc, argv);
-    QFile input;
-    if (!input.open(stdin, QIODevice::ReadOnly)) return 1;
-    while (true) {
-        const auto line = input.readLine(8192);
-        if (line.isEmpty()) break;
-        if (!line.endsWith('\n')) return 2;
-        const auto request = QJsonDocument::fromJson(line).object();
-        QJsonObject response{{"id", request.value("id")}, {"protocol", protocol}};
-        try {
-            if (!request.value("id").isString() || !request.contains("operation"))
-                throw std::invalid_argument("Expected a JSON request with an ID and operation.");
-            response.insert("result", handle(request));
-        } catch (const std::exception& error) {
-            response.insert("error", QString::fromUtf8(error.what()));
-        }
-        std::cout << QJsonDocument(response).toJson(QJsonDocument::Compact).constData() << std::endl;
-    }
-}
+int main(int argc, char** argv) { return WorkerIO::runWorker(argc, argv, handle); }

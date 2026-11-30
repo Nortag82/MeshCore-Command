@@ -55,3 +55,9 @@ Relay requests are on-air transmissions. HFLink checks your local JS8Call inbox 
 [JS8Call user guide](https://js8call.com/JS8Call-improved/d6/d14/md_docs_2user__guide_2JS8Call__User__Guide.html) · [JS8Call TCP API](https://js8call.com/JS8Call-improved/d7/d15/md_docs_2API.html)
 
 See the [Mercury-based HFLink guide](https://github.com/Nortag82/MeshCore-Command/blob/v2.0.59/docs/HFLINK.md) for Windows 2.0.59.
+
+## HF Lab
+
+Choose **gfsk8-modem-clean** in HF Lab to decode a WAV or listen on the selected receive audio input. The **JS8Call v3.0.3** option is available for comparison with the same audio and mode.
+
+To transmit, choose **gfsk8-modem-clean**, select the speed and audio offset, enter a callsign or **@ALLCALL**, and choose **Transmit test…**. The confirmation shows the configured USB dial and audio offset. The lab uses the audio output, TX level and VOX, RTS or DTR setting from HFLink Settings. Set the radio dial manually for this test. The radio is used for one transmission at a time, so the managed JS8Call modem pauses during the lab test and resumes afterwards. Any repeating broadcasts or heartbeats need to be started again. **Stop test TX** or the toolbar **Stop TX** cancels the test. HF Lab test transmissions use standard JS8 frames and display local transmission status.

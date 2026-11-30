@@ -2,7 +2,8 @@
 param(
     [Parameter(Mandatory)][string]$Upstream,
     [Parameter(Mandatory)][string]$StagingDirectory,
-    [Parameter(Mandatory)][string]$Output
+    [Parameter(Mandatory)][string]$Output,
+    [string]$Gfsk8Upstream
 )
 $ErrorActionPreference = 'Stop'
 $manifest = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'runtime-sources.json') | ConvertFrom-Json
@@ -12,6 +13,10 @@ $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $commit = '4c592bd9a034f18178a3e7179db92acb14939668'
 & git -C $Upstream archive --format zip "--output=$(Join-Path $source.FullName 'js8call-improved-v3.0.3.zip')" $commit
 if ($LASTEXITCODE -ne 0) { throw 'Could not archive the pinned JS8Call checkout.' }
+if ($Gfsk8Upstream) {
+    & git -C $Gfsk8Upstream archive --format zip "--output=$(Join-Path $source.FullName 'gfsk8-modem-clean.zip')" 'bd6457e0bd4c3a10e74d1c1aaa5e86f67565168a'
+    if ($LASTEXITCODE -ne 0) { throw 'Could not archive the pinned gfsk8-modem-clean checkout.' }
+}
 & git -C $repo archive --format zip "--output=$(Join-Path $source.FullName 'meshcore-command-source.zip')" HEAD 'MeshCore Windows/Js8Native' docs/js8-r
 if ($LASTEXITCODE -ne 0) { throw 'Could not archive the JS8-R wrapper and build instructions.' }
 $manifest.packages | ForEach-Object -Parallel {

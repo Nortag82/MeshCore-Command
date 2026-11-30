@@ -118,6 +118,28 @@ internal static class Js8CallChecks
                 reopened.LoadJs8BandActivity(250).Single() == (band with { Bits = 1, Speed = 1 }) && reopened.LoadJs8Drafts().Broadcast == "DRAFT PUBLIC" &&
                 reopened.Messages().Any(message => message is { Status: HfStatus.Submitted, Delivered: null }),
                 "JS8 history, contact grids, settings and drafts persist and submission never claims delivery");
+
+            var outgoing = reopened.Js8InboxMessages().First(message => !message.Incoming);
+            int resent = 0;
+            await reopened.SubmitJs8Async(outgoing.From, outgoing.To, outgoing.Text, outgoing.Format,
+                () => { resent++; return Task.CompletedTask; }, dialHz: 7_078_000, resend: outgoing.Id);
+            outgoing = reopened.Js8InboxMessages().Single(message => !message.Incoming);
+            Check(resent == 1 && outgoing.CanResendJs8 && outgoing.Js8DialHz == 7_078_000,
+                "Resending transmits once and updates the original row");
+            var ack = new Js8Received("G1XYZ", "M0ABC", "", "ACK", outgoing.Updated.AddSeconds(30), null);
+            Check(reopened.AcknowledgeJs8(ack with { From = "G2XYZ" }, 7_078_000) is null &&
+                reopened.AcknowledgeJs8(ack with { To = "M0DEF" }, 7_078_000) is null &&
+                reopened.AcknowledgeJs8(ack with { Time = outgoing.Updated.AddMinutes(16) }, 7_078_000) is null &&
+                reopened.AcknowledgeJs8(ack, 14_078_000) is null,
+                "Unrelated, stale and other-band acknowledgements leave the row pending");
+            Check(reopened.AcknowledgeJs8(ack, 7_078_000) is { Status: HfStatus.Delivered } confirmed &&
+                confirmed.Id == outgoing.Id && confirmed.Delivered == ack.Time && !confirmed.CanResendJs8 &&
+                reopened.AcknowledgeJs8(ack, 7_078_000) is null,
+                "Matching ACK persists delivery, removes Resend, and ignores a duplicate");
+            await reopened.SubmitJs8Async("M0ABC", "G3XYZ", "FIRST", HfMessageFormat.Js8Direct, () => Task.CompletedTask);
+            await reopened.SubmitJs8Async("M0ABC", "G3XYZ", "SECOND", HfMessageFormat.Js8Direct, () => Task.CompletedTask);
+            Check(reopened.AcknowledgeJs8(ack with { From = "G3XYZ" }, null) is null,
+                "A bare ACK cannot distinguish two outstanding messages to the same station");
         }
         finally
         {

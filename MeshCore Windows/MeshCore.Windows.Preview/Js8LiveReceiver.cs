@@ -12,7 +12,7 @@ internal sealed record Js8LiveResult(DateTimeOffset Start, Js8PhyFrame[] Frames)
 internal static class Js8LiveReceiver
 {
     internal static async Task RunAsync(string executable, string endpoint, int mode, int offset,
-        IProgress<string> status, IProgress<double> level, IProgress<Js8LiveResult> decoded, CancellationToken stop)
+        IProgress<string> status, IProgress<double> level, IProgress<Js8LiveResult> decoded, CancellationToken stop, bool useClean = false)
     {
         using var devices = new MMDeviceEnumerator();
         using var device = devices.GetDevice(endpoint);
@@ -68,7 +68,7 @@ internal static class Js8LiveReceiver
         };
         capture.RecordingStopped += (_, stopped) => pending.Writer.TryComplete(stopped.Exception ??
             (stop.IsCancellationRequested ? null : new IOException("The radio audio input stopped.")));
-        await using var decoder = new Js8ReceiveDecoder(executable, status.Report);
+        await using var decoder = new Js8ReceiveDecoder(executable, status.Report, useClean);
         capture.StartRecording();
         status.Report($"Receiving from {device.FriendlyName} · waiting for a complete {slots.PeriodSeconds} s UTC slot");
         try

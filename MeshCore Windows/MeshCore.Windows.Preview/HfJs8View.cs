@@ -87,6 +87,8 @@ internal sealed class HfJs8View : UserControl
     private CancellationTokenSource? _installerDownload;
     private string _callsign = "";
     private bool _sending;
+    private bool _leaving;
+    private bool _resumeManagedAfterLab;
     private bool _js8Installed;
     private bool _showWaterfall = true;
     private bool _waterfallStarted;
@@ -178,7 +180,8 @@ internal sealed class HfJs8View : UserControl
         _tabs.TabPages.AddRange([_chat, _contacts]);
         if (phy is not null)
         {
-            _lab = new Js8PhyLab(phy, _settings.Station);
+            _lab = new Js8PhyLab(phy, _settings.Station, _connectAllowed ? LabTransmitAsync : null);
+            _lab.TransmitStateChanged += SetActions;
             var labTab = new TabPage("HF Lab");
             labTab.Controls.Add(_lab);
             _tabs.TabPages.Add(labTab);
@@ -194,6 +197,44 @@ internal sealed class HfJs8View : UserControl
             return Task.CompletedTask;
         });
         _inboxRows.Name = "hfLinkInbox";
+        _inboxRows.Columns[3].Width = 168;
+        var resendColumn = new DataGridViewButtonColumn
+        {
+            Name = "hfLinkResend", HeaderText = "Action", Width = 86, FlatStyle = FlatStyle.Flat,
+            ToolTipText = "Resend an unacknowledged direct message"
+        };
+        _inboxRows.Columns.Add(resendColumn);
+        resendColumn.DisplayIndex = 4;
+        _inboxRows.CellValueNeeded += (_, args) =>
+        {
+            if (args.ColumnIndex == resendColumn.Index)
+                args.Value = _inboxRows.ItemAt(args.RowIndex)?.CanResendJs8 == true ? "Resend" : "";
+        };
+        _inboxRows.CellPainting += (_, args) =>
+        {
+            if (args.ColumnIndex != resendColumn.Index || args.RowIndex < 0 ||
+                _inboxRows.ItemAt(args.RowIndex)?.CanResendJs8 == true) return;
+            args.Paint(args.ClipBounds, DataGridViewPaintParts.All & ~DataGridViewPaintParts.ContentForeground &
+                ~DataGridViewPaintParts.ContentBackground & ~DataGridViewPaintParts.Focus);
+            args.Handled = true;
+        };
+        _inboxRows.CellFormatting += (_, args) =>
+        {
+            if (args.ColumnIndex != 3 || SystemInformation.HighContrast ||
+                _inboxRows.ItemAt(args.RowIndex) is not { Incoming: false, Format: HfMessageFormat.Js8Direct } message ||
+                args.CellStyle is not { } style) return;
+            if (message.Status == HfStatus.Delivered)
+                style.ForeColor = style.SelectionForeColor = Color.FromArgb(128, 242, 174);
+            else if (message.CanResendJs8)
+                style.ForeColor = style.SelectionForeColor = Color.FromArgb(255, 173, 105);
+        };
+        _inboxRows.CellContentClick += async (_, args) =>
+        {
+            if (args.ColumnIndex != resendColumn.Index || _inboxRows.ItemAt(args.RowIndex) is not { CanResendJs8: true } message)
+                return;
+            try { await ResendAsync(message); }
+            catch (ArgumentException error) { SetStatus(error.Message); }
+        };
         _inboxRows.CurrentCellChanged += (_, _) => _inboxBody.Text = _inboxRows.SelectedItem?.Text ?? "";
         _inboxRows.CellClick += (_, args) => { if (args.RowIndex >= 0) ReadSelectedInboxMessage(); };
         _inboxRows.KeyUp += (_, args) =>
@@ -352,8 +393,14 @@ internal sealed class HfJs8View : UserControl
 
     public void EnterView()
     {
+        _leaving = false;
         RefreshWaterfall();
         RefreshVisibleRows();
+        StartManagedModem();
+    }
+
+    private void StartManagedModem()
+    {
         if (!_connectAllowed) return;
         string? executable = Js8CallPrerequisite.FindExecutable();
         _js8Installed = executable is not null;
@@ -388,18 +435,26 @@ internal sealed class HfJs8View : UserControl
         }
     }
 
-    public async Task LeaveViewAsync()
+    public async Task LeaveViewAsync(bool restartManagedAfterLab = true)
     {
+        _leaving = true;
         SaveDrafts();
         StopWaterfall();
         _rowRefresh.Stop();
         if (_lab is not null) await _lab.StopAsync();
+        if (_resumeManagedAfterLab && restartManagedAfterLab) StartManagedModem();
+        _resumeManagedAfterLab = false;
     }
 
     public async Task StopAsync()
     {
         StopSchedules();
-        await LeaveViewAsync();
+        await LeaveViewAsync(restartManagedAfterLab: false);
+        await StopManagedModemAsync();
+    }
+
+    private async Task StopManagedModemAsync()
+    {
         if (_lifetime is not null)
         {
             await _lifetime.CancelAsync();
@@ -574,7 +629,15 @@ internal sealed class HfJs8View : UserControl
             }
             _store.HearJs8Stations([Heard(incoming.From, data.Params)]);
             MarkRowsDirty(_contacts);
-            StoreReceived(incoming, notify: true);
+            if (incoming.Command == "ACK" && incoming.To == _callsign)
+            {
+                if (_store.AcknowledgeJs8(incoming, Js8CallClient.Number(data.Params, "DIAL")) is not null)
+                {
+                    MarkRowsDirty(_inbox);
+                    SetStatus($"Sent and Received · ACK from {incoming.From}");
+                }
+            }
+            else StoreReceived(incoming, notify: true);
         }
         else if (data.Type == "INBOX.MESSAGES" && data.Params.ValueKind == JsonValueKind.Object &&
             data.Params.TryGetProperty("MESSAGES", out var messages) && messages.ValueKind == JsonValueKind.Array)
@@ -660,7 +723,7 @@ internal sealed class HfJs8View : UserControl
         string body = draft.Text.Trim().ToUpperInvariant();
         string command = Js8CallClient.Compose(to, body, publicChat, viaRelay ? _settings.Relay : null);
         var format = viaRelay ? HfMessageFormat.Js8Relay : publicChat ? HfMessageFormat.Js8Public : HfMessageFormat.Js8Direct;
-        if (await SubmitAsync(command, to, body, format))
+        if (await SubmitAsync(command, to, body, format, ackPeer: viaRelay ? _settings.Relay : null))
         {
             draft.Clear();
             SaveDrafts();
@@ -677,18 +740,41 @@ internal sealed class HfJs8View : UserControl
         }
     }
 
-    private async Task<bool> SubmitAsync(string command, string to, string body, HfMessageFormat format)
+    private async Task ResendAsync(HfMessage message)
+    {
+        if (_sending || _client is null || _lifetime is null || _activity.Text != "RX")
+        {
+            SetStatus("Wait for the HFLink modem to be ready before resending.");
+            return;
+        }
+        if (_callsign != message.From)
+        {
+            SetStatus($"Switch to {message.From} to resend this message.");
+            return;
+        }
+        string command = Js8CallClient.Compose(message.To, message.Text, publicMessage: false);
+        if (!ConfirmTransmission(command, resend: true)) return;
+        await SendWhenIdleAsync(null, "Resend", (client, token) => _store.SubmitJs8Async(
+            _callsign, message.To, message.Text, message.Format, () => client.RequestAsync("TX.SEND_MESSAGE", command, token),
+            dialHz: _settings.Station?.DialHz, resend: message.Id), refreshTab: _inbox);
+    }
+
+    private bool ConfirmTransmission(string command, bool resend = false) =>
+        MessageBox.Show(this, $"{(resend ? "Resend" : "Transmit")} as {_callsign}?\n\n{command}", "HFLink TX confirmation",
+            MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+
+    private async Task<bool> SubmitAsync(string command, string to, string body, HfMessageFormat format, string? ackPeer = null)
     {
         if (_sending || _client is not { } client || _lifetime is null || _callsign.Length == 0) return false;
         _sending = true;
         SetActions();
         try
         {
-            if (MessageBox.Show(this, $"Transmit as {_callsign}?\n\n{command}", "HFLink TX confirmation",
-                MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return false;
+            if (!ConfirmTransmission(command)) return false;
             if (!ReferenceEquals(client, _client) || _lifetime is null) throw new IOException("JS8Call disconnected during confirmation.");
             var stop = _lifetime.Token;
-            await _store.SubmitJs8Async(_callsign, to, body, format, () => client.RequestAsync("TX.SEND_MESSAGE", command, stop));
+            await _store.SubmitJs8Async(_callsign, to, body, format, () => client.RequestAsync("TX.SEND_MESSAGE", command, stop),
+                dialHz: _settings.Station?.DialHz, ackPeer: ackPeer);
             SetStatus("Submitted to the modem for transmission.");
             return true;
         }
@@ -786,7 +872,7 @@ internal sealed class HfJs8View : UserControl
     }
 
     private async Task SendWhenIdleAsync(System.Windows.Forms.Timer? timer, string activity,
-        Func<Js8CallClient, CancellationToken, Task> send)
+        Func<Js8CallClient, CancellationToken, Task> send, TabPage? refreshTab = null)
     {
         if (timer?.Enabled == false || _sending || _client is not { } client ||
             _lifetime is not { } lifetime || _callsign.Length == 0) return;
@@ -802,10 +888,7 @@ internal sealed class HfJs8View : UserControl
         _queueProbe = request;
         try
         {
-            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
-            deadline.CancelAfter(TimeSpan.FromSeconds(3));
-            await client.RequestAsync("TX.GET_QUEUE_DEPTH", "", deadline.Token, requestId: request.Id);
-            int depth = await request.Response.Task.WaitAsync(deadline.Token);
+            int depth = await QueryTransmitQueueAsync(client, request, lifetime.Token);
             if (request.Cancelled || timer?.Enabled == false || !ReferenceEquals(client, _client) || !ReferenceEquals(lifetime, _lifetime)) return;
             if (depth != 0 || _activity.Text != "RX")
             {
@@ -828,8 +911,16 @@ internal sealed class HfJs8View : UserControl
         {
             _queueProbe = null;
             _sending = false;
-            if (!IsDisposed) { MarkRowsDirty(_chat); SetActions(); }
+            if (!IsDisposed) { MarkRowsDirty(refreshTab ?? _chat); SetActions(); }
         }
+    }
+
+    private static async Task<int> QueryTransmitQueueAsync(Js8CallClient client, QueueProbe request, CancellationToken stop)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        deadline.CancelAfter(TimeSpan.FromSeconds(3));
+        await client.RequestAsync("TX.GET_QUEUE_DEPTH", "", deadline.Token, requestId: request.Id);
+        return await request.Response.Task.WaitAsync(deadline.Token);
     }
 
     private async Task ConfigureAsync()
@@ -854,8 +945,66 @@ internal sealed class HfJs8View : UserControl
         SetActions();
     }
 
+    private async Task LabTransmitAsync(Js8StationSettings station, string wav, int mode, int frames,
+        Action<string> report, CancellationToken stop)
+    {
+        if (!_connectAllowed || _settings.Station != station || _sending || _activity.Text == "TX active")
+            throw new InvalidOperationException("Wait for an idle modem and check the station settings before transmitting.");
+        bool restart = _modem.IsRunning;
+        bool paused = false;
+        _sending = true;
+        SetActions();
+        try
+        {
+            if (restart)
+            {
+                if (_client is not { } client || _activity.Text != "RX")
+                    throw new InvalidOperationException("Wait for the managed JS8Call modem to finish connecting.");
+                var probe = new QueueProbe(client.ReserveRequestId(),
+                    new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously), null);
+                _queueProbe = probe;
+                try
+                {
+                    if (await QueryTransmitQueueAsync(client, probe, stop) != 0 || probe.Cancelled ||
+                        !ReferenceEquals(client, _client) || _activity.Text != "RX")
+                        throw new InvalidOperationException("Wait for the managed JS8Call transmit queue to clear.");
+                }
+                finally { _queueProbe = null; }
+                StopSchedules();
+                report("Pausing the managed JS8Call modem so HF Lab can use the radio.");
+                await StopManagedModemAsync();
+                paused = true;
+            }
+            stop.ThrowIfCancellationRequested();
+            var external = System.Diagnostics.Process.GetProcessesByName("JS8Call");
+            try
+            {
+                if (external.Length > 0) throw new InvalidOperationException("Close the other JS8Call instance before using HF Lab TX.");
+            }
+            finally { foreach (var process in external) process.Dispose(); }
+
+            _activity.Text = "HF Lab TX";
+            await Js8LabTransmitter.PlayAsync(station, wav, mode, frames, report, stop);
+        }
+        finally
+        {
+            _sending = false;
+            if (!IsDisposed)
+            {
+                if (_activity.Text == "HF Lab TX") _activity.Text = "";
+                if (paused)
+                {
+                    if (_leaving) _resumeManagedAfterLab = true;
+                    else StartManagedModem();
+                }
+                SetActions();
+            }
+        }
+    }
+
     private async Task StopTransmissionAsync()
     {
+        if (_lab?.IsTransmitting == true) await _lab.StopAsync();
         StopSchedules();
         SetActions();
         if (_client is not { } client || _lifetime is null || _callsign.Length == 0) return;
@@ -886,6 +1035,7 @@ internal sealed class HfJs8View : UserControl
         var changed = _settings with { Station = station with { DialHz = hz } };
         _store.SaveJs8Settings(changed);
         _settings = changed;
+        _lab?.SetDial(hz);
         if (_client is { } client && _lifetime is { } lifetime && _callsign.Length > 0)
             await client.RequestAsync("RIG.SET_FREQ", "", lifetime.Token, dialHz: hz);
         SetStatus(station.CatPort.Length > 0 && _client is not null
@@ -1020,7 +1170,7 @@ internal sealed class HfJs8View : UserControl
         _installJs8.Visible = _connectAllowed && !_js8Installed && _callsign.Length == 0;
         _installJs8.Enabled = _installerDownload is null;
         bool available = !_sending && _client is not null && _callsign.Length != 0;
-        _stopTx.Enabled = _client is not null && _callsign.Length != 0;
+        _stopTx.Enabled = _lab?.IsTransmitting == true || _client is not null && _callsign.Length != 0;
         _dial.Enabled = _settings.Station is not null && _activity.Text != "TX active" && !_sending;
         _dial.Text = _settings.Station is { } station ? $"Dial {station.DialHz / 1_000_000m:0.0000} MHz…" : "Dial…";
         bool inbox = _tabs.SelectedTab == _inbox;
@@ -1123,8 +1273,17 @@ internal sealed class HfJs8View : UserControl
 
     private static HfVirtualGrid<HfMessage> MessageGrid() => new(message => message.Id,
         ("Time", message => message.Created.ToLocalTime().ToString("g")), ("From", message => message.From), ("To", message => message.To),
-        ("Status", message => message.Status == HfStatus.Submitted ? "Submitted to JS8Call" :
-            message.Unread ? "Unread" : message.Simulated ? $"Simulation · {message.Status}" : message.Status.ToString()), ("Message", message => message.Text));
+        ("Status", MessageStatus), ("Message", message => message.Text));
+
+    private static string MessageStatus(HfMessage message) => message switch
+    {
+        { Incoming: false, Format: HfMessageFormat.Js8Direct, Status: HfStatus.Delivered } => "Sent and Received",
+        { Incoming: false, Format: HfMessageFormat.Js8Direct, Status: HfStatus.Submitted } => "Awaiting ACK",
+        { Status: HfStatus.Submitted } => "Submitted to JS8Call",
+        { Unread: true } => "Unread",
+        { Simulated: true } => $"Simulation · {message.Status}",
+        _ => message.Status.ToString()
+    };
 
     private static void AddGrid(Control container, DataGridView grid, Control? actions = null)
     {

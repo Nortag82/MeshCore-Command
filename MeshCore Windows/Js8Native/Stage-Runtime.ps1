@@ -2,7 +2,8 @@
 param(
     [Parameter(Mandatory)][string]$Worker,
     [Parameter(Mandatory)][string]$Output,
-    [string]$MsysRoot = 'C:\msys64'
+    [string]$MsysRoot = 'C:\msys64',
+    [string]$CleanWorker
 )
 $ErrorActionPreference = 'Stop'
 $runtime = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'runtime-sources.json') | ConvertFrom-Json
@@ -11,6 +12,8 @@ $pacman = Join-Path $MsysRoot 'usr/bin/pacman.exe'
 $destination = New-Item -ItemType Directory -Path $Output
 $workerPath = Join-Path $destination.FullName 'meshcore-js8-phy.exe'
 Copy-Item -LiteralPath $Worker -Destination $workerPath
+$cleanPath = Join-Path $destination.FullName 'meshcore-gfsk8-phy.exe'
+if ($CleanWorker) { Copy-Item -LiteralPath $CleanWorker -Destination $cleanPath }
 foreach ($package in $runtime.packages) {
     $name = "mingw-w64-ucrt-x86_64-$($package.package)"
     $installed = & $pacman -Q $name
@@ -40,6 +43,12 @@ try {
     $reply = '{"protocol":1,"id":"package","operation":"status"}' | & $workerPath | ConvertFrom-Json
     if ($LASTEXITCODE -ne 0 -or !$reply.result.fileOnly -or $reply.id -cne 'package') {
         throw 'The staged JS8 worker did not start with its packaged libraries.'
+    }
+    if ($CleanWorker) {
+        $reply = '{"protocol":1,"id":"package-clean","operation":"status"}' | & $cleanPath | ConvertFrom-Json
+        if ($LASTEXITCODE -ne 0 -or $reply.result.upstream -cne 'bd6457e0bd4c3a10e74d1c1aaa5e86f67565168a' -or $reply.id -cne 'package-clean') {
+            throw 'The staged gfsk8 worker did not start with its packaged libraries.'
+        }
     }
 }
 finally { $env:PATH = $originalPath }

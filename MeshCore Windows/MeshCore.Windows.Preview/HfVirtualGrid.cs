@@ -22,7 +22,7 @@ internal sealed class HfVirtualGrid<T> : DataGridView where T : class
         Columns[^1].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
         CellValueNeeded += (_, args) =>
         {
-            if (ItemAt(args.RowIndex) is { } item) args.Value = _display[args.ColumnIndex](item);
+            if (args.ColumnIndex < _display.Length && ItemAt(args.RowIndex) is { } item) args.Value = _display[args.ColumnIndex](item);
         };
     }
 

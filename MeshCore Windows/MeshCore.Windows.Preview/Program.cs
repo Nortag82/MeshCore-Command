@@ -698,7 +698,8 @@ internal sealed class PreviewWindow : Form
                                         if (_hfLinkView != view || !view.Visible || !await CheckJs8HfLinkAsync(view, _hfLinkTestDirectory!))
                                             Environment.ExitCode = 1;
                                         await ReturnToRadioAsync();
-                                        if (Environment.ExitCode == 0 && !await CheckHfUnreadAlertsAsync(view))
+                                        if (Environment.ExitCode == 0 &&
+                                            (!await CheckHfUnreadAlertsAsync(view) || !await CheckJs8DeliveryAsync(view)))
                                             Environment.ExitCode = 1;
                                     }
                                 }
@@ -1118,6 +1119,14 @@ internal sealed class PreviewWindow : Form
     private static async Task<bool> CheckJs8HfLinkAsync(HfJs8View view, string dataDirectory)
     {
         bool nativeDecoder = Js8PhyLab.Executable() is not null;
+        if (Js8PhyLab.CleanExecutable() is not null)
+        {
+            if (view.Controls.Find("hfLabEngine", true).SingleOrDefault() is not ComboBox engine ||
+                engine.Items.Count != 2 || engine.Items[1] as string != "gfsk8-modem-clean" ||
+                view.Controls.Find("hfLabTransmit", true).SingleOrDefault() is not Button labTx) return false;
+            engine.SelectedIndex = 1;
+            if (labTx.Enabled) return false;
+        }
         string[] expectedTabs = nativeDecoder
             ? ["Chat", "Contacts", "HF Lab", "Inbox"]
             : ["Chat", "Contacts", "Inbox"];
@@ -1225,6 +1234,42 @@ internal sealed class PreviewWindow : Form
         }
         return separate && hearsBand && filtered && findsText && mapWorks && readsInbox && band.VirtualMode &&
             !broadcast.Visible && direct.Visible && direct.Text == "DIRECT DRAFT";
+    }
+
+    private async Task<bool> CheckJs8DeliveryAsync(HfJs8View view)
+    {
+        var fixture = new HfLink(Path.Combine(_hfLinkTestDirectory!, "hflink-native.sqlite3"));
+        await fixture.SubmitJs8Async("M0ABC", "G1XYZ", "HELLO", HfMessageFormat.Js8Direct,
+            () => Task.CompletedTask, dialHz: 14_078_000);
+        ShowHfLink();
+        view.OpenUnreadInbox();
+        if (view.Controls.Find("hfLinkInbox", true).SingleOrDefault() is not DataGridView inbox ||
+            inbox.Columns["hfLinkResend"] is not { } resend) return false;
+        var message = fixture.Js8InboxMessages().First(row => !row.Incoming);
+        var reply = JsonSerializer.SerializeToElement(new
+        {
+            FROM = "G1XYZ", TO = "M0ABC", CMD = " ACK", TEXT = "M0ABC ACK ♢",
+            DIAL = 14_078_000, OFFSET = 1679, UTC = message.Updated.AddSeconds(1).ToUnixTimeMilliseconds()
+        });
+        // Refresh the open Inbox from a synthetic stored message before checking the pre-ACK state.
+        var poll = JsonSerializer.SerializeToElement(new
+        {
+            MESSAGES = new[] { new { type = "READ", @params = new
+                { FROM = "G2XYZ", TO = "M0ABC", CMD = " MSG ", TEXT = "INBOX REFRESH", UTC = "2026-01-30 05:55:00" } } }
+        });
+        view.HandleApiMessage(new("INBOX.MESSAGES", "", poll));
+        DataGridViewRow? FindMessage() => inbox.Rows.Cast<DataGridViewRow>()
+            .FirstOrDefault(row => string.Equals(row.Cells[4].Value as string, "HELLO", StringComparison.Ordinal));
+        for (int i = 0; i < 30 && FindMessage() is null; i++) await Task.Delay(50);
+        var before = FindMessage();
+        if (before?.Cells[3].Value as string != "Awaiting ACK" || before.Cells[resend.Index].Value as string != "Resend") return false;
+        view.HandleApiMessage(new("RX.DIRECTED", "M0ABC ACK ♢", reply));
+        for (int i = 0; i < 30 && FindMessage()?.Cells[3].Value as string != "Sent and Received"; i++) await Task.Delay(50);
+        var after = FindMessage();
+        bool delivered = after?.Cells[3].Value as string == "Sent and Received" &&
+            after.Cells[resend.Index].Value as string == "" && fixture.Js8Unread().Count == 0;
+        await ReturnToRadioAsync();
+        return delivered;
     }
 
     private async Task<bool> CheckHfUnreadAlertsAsync(HfJs8View view)

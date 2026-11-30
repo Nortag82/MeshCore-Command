@@ -501,8 +501,9 @@ internal static class Program
         {
             progress.Report("Preparing MeshCore Command…");
             await using (Stream payload = Resource("InstallerPayload"))
+            await using (var archive = new System.IO.Compression.BrotliStream(payload, System.IO.Compression.CompressionMode.Decompress, leaveOpen: true))
             await using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, FileOptions.Asynchronous))
-            { await payload.CopyToAsync(file, cancellationToken); await file.FlushAsync(cancellationToken); }
+            { await archive.CopyToAsync(file, cancellationToken); await file.FlushAsync(cancellationToken); }
             progress.Report("Verifying application files…");
             string staged = await InstallPackage.StageAsync(temporary, Path.Combine(target, "staging"), cancellationToken);
             string launcher = Path.Combine(target, LauncherName);

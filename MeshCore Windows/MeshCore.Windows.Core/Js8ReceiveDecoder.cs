@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace MeshCore.Windows.Core;
 
-public sealed class Js8ReceiveDecoder(string executable, Action<string> report) : IAsyncDisposable
+public sealed class Js8ReceiveDecoder(string executable, Action<string> report, bool useClean = false) : IAsyncDisposable
 {
     private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("mcc-js8-rx-");
     private Js8PhyClient? _worker;
@@ -22,7 +22,7 @@ public sealed class Js8ReceiveDecoder(string executable, Action<string> report) 
                 {
                     if (_worker is null)
                     {
-                        _worker = await Js8PhyClient.OpenAsync(executable, stop).ConfigureAwait(false);
+                        _worker = await Js8PhyClient.OpenAsync(executable, stop, useClean).ConfigureAwait(false);
                         report($"JS8 PHY worker running · PID {_worker.ProcessId}");
                     }
                     return await _worker.DecodeWavAsync(path, mode, offset, stop).ConfigureAwait(false);
