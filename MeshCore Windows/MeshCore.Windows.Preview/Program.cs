@@ -359,6 +359,7 @@ internal sealed class PreviewWindow : Form
     private byte[]? _pendingRestore;
     private FirmwareDialog? _firmwareDialog;
     private HfJs8View? _hfLinkView;
+    private HfInboxUnread _hfUnread = new();
     private string? _hfLinkTestDirectory;
     private readonly string? _testReceipt, _testNonce;
     private readonly byte[]? _expectedRecords;
@@ -448,6 +449,12 @@ internal sealed class PreviewWindow : Form
             string contactMapPath = Path.Combine(AppContext.BaseDirectory, "hflink-contacts-map.html");
             byte[]? contactMap = File.Exists(contactMapPath) ? await File.ReadAllBytesAsync(contactMapPath) : null;
             await LoadOfflineMapAsync();
+            string hfDatabase = Path.Combine(_dataDirectory, "hflink-native.sqlite3");
+            if (!_integrationTest && File.Exists(hfDatabase))
+            {
+                try { _hfUnread = new HfLink(hfDatabase).Js8Unread(); }
+                catch (Microsoft.Data.Sqlite.SqliteException error) { System.Diagnostics.Debug.WriteLine(error.Message); }
+            }
             // The preview uses an isolated port; a migrated candidate keeps its profile's original origin.
             _elevationHttp.DefaultRequestHeaders.UserAgent.ParseAdd("MeshCoreCommandNativePreview/1.0");
             _tray.Icon = new Icon(Path.Combine(AppContext.BaseDirectory, "meshcore-command.ico"));
@@ -458,8 +465,8 @@ internal sealed class PreviewWindow : Form
                 WriteAtomicAsync(Path.Combine(_dataDirectory, "offline-map.json"), JsonSerializer.SerializeToUtf8Bytes(new { path })).GetAwaiter().GetResult();
             });
             _server = new BoardFrameEndpoint(_port, shell, radio, _credentials, _offlineMap, new ElevationService(_elevationHttp), (title, body) => {
-                if (_integrationTest && _integrationIp is null && title == "MeshCore Command" &&
-                    body == "New channel message. Open MeshCore Command to read it.")
+                if (_integrationTest && _integrationIp is null && title == "MeshCore · Channel message" &&
+                    body.StartsWith("From Synthetic · ", StringComparison.Ordinal))
                     Interlocked.Exchange(ref _syntheticMessageNotification, 1);
                 if (!IsDisposed && IsHandleCreated) BeginInvoke(() => _notifications.Show(title, body));
             }, _downloads, contactMap);
@@ -498,6 +505,7 @@ internal sealed class PreviewWindow : Form
                     board_connect_serial: (...a)=>call('board_connect_serial',...a),
                     open_firmware: (...a)=>call('open_firmware',...a),
                     open_hflink: (...a)=>call('open_hflink',...a),
+                    open_hflink_inbox: ()=>call('open_hflink_inbox'),
                     default_network: (...a)=>call('default_network',...a), wifi_scan: (...a)=>call('wifi_scan',...a),
                     board_rename: (...a)=>call('board_rename',...a), board_disconnect: (...a)=>call('board_disconnect',...a), board_forget: (...a)=>call('board_forget',...a),
                     choose_offline_map: (...a)=>call('choose_offline_map',...a), save_terrain_plan: (...a)=>call('save_terrain_plan',...a), open_terrain_plan: (...a)=>call('open_terrain_plan',...a),
@@ -521,6 +529,15 @@ internal sealed class PreviewWindow : Form
                     flash.onclick=async()=>{const result=await window.pywebview.api.open_firmware();if(result.error)alert(result.error)};
                     const hf=document.createElement('button');hf.id='open-hflink';hf.type='button';hf.textContent='HFLink';flash.after(hf);
                     hf.onclick=async()=>{const result=await window.pywebview.api.open_hflink();if(result.error)alert(result.error)};
+                    const unread=document.createElement('button');unread.id='hflink-unread';unread.type='button';unread.hidden=true;hf.after(unread);
+                    const unreadStatus=document.createElement('span');unreadStatus.className='toolbar-announcement';unreadStatus.setAttribute('role','status');unread.after(unreadStatus);
+                    window.chrome.webview.addEventListener('message',e=>{
+                      const d=e.data;if(d?.type!=='hflink-unread')return;
+                      unread.hidden=d.count===0;
+                      const text=d.count===0?'':d.count===1?`New message in HFLink · From ${d.from}`:`${d.count} new messages in HFLink · From ${d.from}`;
+                      if(unread.textContent!==text){unread.textContent=text;unreadStatus.textContent=text}
+                    });
+                    unread.onclick=async()=>{const result=await window.pywebview.api.open_hflink_inbox();if(result.error)alert(result.error)};
                     const settingsButton=document.createElement('button');
                     settingsButton.id='native-app-settings';settingsButton.type='button';settingsButton.textContent='Settings';
                     document.getElementById('disconnect').after(settingsButton);
@@ -595,7 +612,9 @@ internal sealed class PreviewWindow : Form
                 await HandleRequestAsync(e.WebMessageAsJson);
             };
             _web.CoreWebView2.NavigationCompleted += async (_, e) => {
-                if (!e.IsSuccess || _startupReady) return;
+                if (!e.IsSuccess) return;
+                UpdateHfUnread(_hfUnread);
+                if (_startupReady) return;
                 try
                 {
                     for (int attempt = 0; attempt < 100 && !_closing && !IsDisposed; attempt++)
@@ -679,6 +698,8 @@ internal sealed class PreviewWindow : Form
                                         if (_hfLinkView != view || !view.Visible || !await CheckJs8HfLinkAsync(view, _hfLinkTestDirectory!))
                                             Environment.ExitCode = 1;
                                         await ReturnToRadioAsync();
+                                        if (Environment.ExitCode == 0 && !await CheckHfUnreadAlertsAsync(view))
+                                            Environment.ExitCode = 1;
                                     }
                                 }
                             }
@@ -898,6 +919,10 @@ internal sealed class PreviewWindow : Form
                 case "open_hflink":
                     ShowHfLink();
                     result = new { ok = true }; break;
+                case "open_hflink_inbox":
+                    ShowHfLink();
+                    _hfLinkView!.OpenUnreadInbox();
+                    result = new { ok = true }; break;
                 case "board_rename":
                     var liveProfile = _connectedProfiles.GetValueOrDefault(Arg(0));
                     if (liveProfile is not null && !_profiles.List().Concat(_serialProfiles.List()).Any(p => p.Id == liveProfile.Id && p.Kind == liveProfile.Kind && p.Address == liveProfile.Address))
@@ -992,6 +1017,12 @@ internal sealed class PreviewWindow : Form
                     _profiles = new BoardProfiles(Path.Combine(_dataDirectory, "boards.json"));
                     _serialProfiles = new BoardProfiles(Path.Combine(_dataDirectory, "serial-boards.json"), allowSerial: true);
                     await LoadOfflineMapAsync();
+            string hfDatabase = Path.Combine(_dataDirectory, "hflink-native.sqlite3");
+            if (!_integrationTest && File.Exists(hfDatabase))
+            {
+                try { _hfUnread = new HfLink(hfDatabase).Js8Unread(); }
+                catch (Microsoft.Data.Sqlite.SqliteException error) { System.Diagnostics.Debug.WriteLine(error.Message); }
+            }
                     result = new { ok = true }; break;
                 case "cancel_full_restore": _pendingRestore = null; result = new { ok = true }; break;
                 case "save_pc_recovery": result = new { recovery = await SaveRecoveryAsync(Storage(args[0]), Arg(1), null) }; break;
@@ -1051,7 +1082,7 @@ internal sealed class PreviewWindow : Form
             }
             var map = _server is not null && _web.CoreWebView2 is { } core
                 ? new HfContactsMap(new Uri(_server.HfContactsMapUrl), core.Environment) : null;
-            _hfLinkView = new HfJs8View(directory, _experimentalRadio && !_smokeTest, ReturnToRadioAsync, NotifyHfLinkMessage, map);
+            _hfLinkView = new HfJs8View(directory, _experimentalRadio && !_smokeTest, ReturnToRadioAsync, NotifyHfLinkMessage, map, UpdateHfUnread);
             _content.Controls.Add(_hfLinkView);
         }
         _web.Hide();
@@ -1061,11 +1092,19 @@ internal sealed class PreviewWindow : Form
         _hfLinkView.EnterView();
     }
 
+    private void UpdateHfUnread(HfInboxUnread unread)
+    {
+        _hfUnread = unread;
+        if (_closing || IsDisposed || _web.CoreWebView2 is not { } web) return;
+        web.PostWebMessageAsJson(JsonSerializer.Serialize(new { type = "hflink-unread", count = unread.Count, from = unread.Latest?.From }));
+    }
+
     private void NotifyHfLinkMessage(HfMessage message)
     {
         if (_closing || (_hfLinkView?.Visible == true && WindowState != FormWindowState.Minimized)) return;
-        string title = message.Simulated ? "HFLink simulation" : "HFLink message received";
-        _notifications.Show(title, $"From {message.From}\n{message.Text}", () => OpenHfLinkMessage(message));
+        string title = message.Simulated ? "HFLink · Simulation" :
+            message.Format == HfMessageFormat.Js8Public ? "HFLink · JS8Call broadcast" : "HFLink · JS8Call Inbox message";
+        _notifications.Show(title, $"From {message.From} · To {message.To}\n{message.Text}", () => OpenHfLinkMessage(message));
     }
 
     private void OpenHfLinkMessage(HfMessage message)
@@ -1186,6 +1225,22 @@ internal sealed class PreviewWindow : Form
         }
         return separate && hearsBand && filtered && findsText && mapWorks && readsInbox && band.VirtualMode &&
             !broadcast.Visible && direct.Visible && direct.Text == "DIRECT DRAFT";
+    }
+
+    private async Task<bool> CheckHfUnreadAlertsAsync(HfJs8View view)
+    {
+        if (await _web.CoreWebView2.ExecuteScriptAsync("""
+            (()=>{const b=document.getElementById('hflink-unread');if(b?.hidden!==false||!b.textContent.includes('2 new messages in HFLink'))return false;b.click();return true})()
+            """) != "true") return false;
+        for (int i = 0; i < 30 && (!view.Visible || _hfUnread.Count != 1); i++) await Task.Delay(50);
+        if (!view.Visible || _hfUnread.Count != 1 ||
+            view.Controls.Find("hfLinkUnreadAlert", true).SingleOrDefault() is not Button { Visible: true } badge ||
+            !badge.Text.Contains("From G1XYZ", StringComparison.Ordinal)) return false;
+        badge.PerformClick();
+        var reopened = new HfLink(Path.Combine(_hfLinkTestDirectory!, "hflink-native.sqlite3"));
+        bool cleared = _hfUnread.Count == 0 && reopened.Js8Unread().Count == 0 && !badge.Visible;
+        await ReturnToRadioAsync();
+        return cleared && await _web.CoreWebView2.ExecuteScriptAsync("document.getElementById('hflink-unread').hidden") == "true";
     }
 
     private static async Task<bool> CheckHfContactsMapAsync(HfJs8View view, string dataDirectory)

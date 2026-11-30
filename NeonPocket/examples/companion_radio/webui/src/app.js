@@ -344,7 +344,6 @@ let radioBackupActive = false;
 let syncing = false;
 let recovering = false;
 let recoveryAttempts = 0;
-let unannouncedMessages = 0;
 let incomingNotificationsReady = false;
 let pendingIncomingMessages = [];
 let advertSending = false;
@@ -352,11 +351,11 @@ let messageMenuTarget = null;
 const favorites = createFavorites(window.localStorage);
 const repeaterTools = createRepeaterTools({state, getConnection: () => connection, exclusive, toast, hex, refreshContacts, Constants, favorites, showView, getSecureComs:()=>secureComs});
 const contactMap = createContactMap({state, hex, saveOwnLocation});
-const keywordWatch = createKeywordWatch({toast, targetInfo});
+const keywordWatch = createKeywordWatch({toast, messageSource});
 let situationMap, secureGroups;
 const secureComs = createSecureComs({state,getConnection:()=>connection,exclusive,hex,toast,onObject:(peer,value)=>value.startsWith('IM1:')||value.startsWith('IA1:')?undefined:value.startsWith('TP:')||value.startsWith('TK:')?repeaterTools.ingestTerrainPlan(peer,value):situationMap.ingest(peer,value),getGroupUnread:()=>secureGroups?.unread()||0,isGroupSelected:()=>secureGroups?.active()||false,isContactMuted:peer=>channelIsMuted(`dm:${peer}`)});
 const situationUnread=createSituationUnread({storage:window.localStorage,getOwner:()=>state.self?.publicKey?hex(state.self.publicKey):'',isViewing:()=>state.view==='situation'&&window.__MCC_BOARD_ACTIVE!==false&&!document.hidden&&document.hasFocus(),onChange:count=>{const box=$('situation-unread-indicator'),badge=$('situation-unread');box.hidden=!count;badge.hidden=!count;badge.textContent=String(count);box.textContent=count===1?'New map marker':`${count} map marker updates`;box.setAttribute('aria-label',`${count} new Secure Situation Map marker update${count===1?'':'s'}`)}});
-situationMap = createSituationMap({state,secureComs,hex,getGroups:()=>secureGroups?.listGroups()||[],onMarkerReceived:()=>{situationUnread.received();toast('New map marker received','warn')},onNavigate:()=>showView('situation')});
+situationMap = createSituationMap({state,secureComs,hex,getGroups:()=>secureGroups?.listGroups()||[],onMarkerReceived:peer=>{situationUnread.received();toast('Map marker from ' + (targetInfo('dm:'+peer)?.name || peer.slice(0, 8)), 'warn')},onNavigate:()=>showView('situation')});
 secureGroups = createSecureGroups({state,secureComs,hex,onChange:()=>secureComs.refresh()});
 $("secure-verified").addEventListener("change",()=>secureGroups.refresh());
 const commandDiscovery = createCommandDiscovery({state,getConnection:()=>connection,exclusive,hex,refreshContacts,secureComs});
@@ -600,7 +599,7 @@ function element(tag, className, content) {
 
 function toast(message, kind = "ok") {
   const item = element("div", `toast ${kind}`);
-  item.append(element("i"), element("span", "", message));
+  item.append(element("i"), element("span", "", "MeshCore · " + message));
   $("toasts").append(item);
   setTimeout(() => item.classList.add("out"), 3200);
   setTimeout(() => item.remove(), 3500);
@@ -687,6 +686,20 @@ function normalizeTargets() {
   showChannelScope(state.selected);
 }
 
+function roomAuthor(prefix) {
+  const matches = state.contacts.filter((contact) => hex(contact.publicKey).startsWith(prefix));
+  return matches.length === 1 && matches[0].advName ? matches[0].advName : `Author ${prefix}`;
+}
+
+function messageSource(item) {
+  const target = targetInfo(item.key)?.name || historyConversation(item.key).name;
+  const kind = item.key.startsWith("room:") ? "Room" : item.key.startsWith("ch:") ? "Channel" : "Direct";
+  const sender = kind === "Channel" ? channelSender(item) || "Unknown sender"
+    : kind === "Room" ? item.authorPrefix ? roomAuthor(item.authorPrefix) : "Unknown sender"
+    : target;
+  return {kind, label: `From ${sender}${kind === "Direct" ? "" : ` · ${target}`}`};
+}
+
 function addMessage(message) {
   const item = { id: `${Date.now()}-${Math.random()}`, ...message };
   if (state.messages.some((existing) => existing.id === item.id)) return null;
@@ -695,9 +708,10 @@ function addMessage(message) {
   persistHistory();
   keywordWatch.check(item, {muted: channelIsMuted(item.key)});
   if (item.direction === "in" && !channelIsMuted(item.key)) {
-    window.__MCC_NOTIFY_BOARD_MESSAGE?.();
-    const kind = item.key.startsWith("room:") ? "room" : item.key.startsWith("ch:") ? "channel" : "direct";
-    void fetch('/api/notify', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({title:'MeshCore Command', body:`New ${kind} message. Open MeshCore Command to read it.`})}).catch(() => {});
+    const {kind, label} = messageSource(item);
+    window.__MCC_NOTIFY_BOARD_MESSAGE?.(label);
+    toast(`${kind} message · ${label}`, "warn");
+    void fetch('/api/notify', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({title:`MeshCore · ${kind} message`, body:label})}).catch(() => {});
   }
   renderMessages();
   renderHome();
@@ -709,22 +723,20 @@ function ingestWaiting(item) {
   if (item.contactMessage) {
     const message = item.contactMessage;
     txActivity.received();
-    if (secureComs.ingest(message)) return 0;
-    if (repeaterTools.handleMessage(message)) return 0;
+    if (secureComs.ingest(message)) return;
+    if (repeaterTools.handleMessage(message)) return;
     const key = targetForContactPrefix(message.pubKeyPrefix);
     const added = addMessage({ id: messageId("dm", hex(message.pubKeyPrefix), message.senderTimestamp, message.authorPrefix ? `${hex(message.authorPrefix)}:${message.text}` : message.text), key, text: message.text, authorPrefix: message.authorPrefix ? hex(message.authorPrefix) : undefined, timestamp: message.senderTimestamp, direction: "in", status: "received", unread: true, snr: message.snr, pathLen: message.pathLen });
     if (added && key.startsWith("room:")) roomTools.noteMessage(key);
-    return added && !channelIsMuted(key) ? 1 : 0;
+    return;
   }
   if (item.channelMessage) {
     const message = item.channelMessage;
     txActivity.received();
-    if (commandDiscovery.ingest(message)) return 0;
+    if (commandDiscovery.ingest(message)) return;
     const key = `ch:${message.channelIdx}`;
-    const added = addMessage({ id: messageId("channel", key, message.senderTimestamp, message.text), key, text: message.text, timestamp: message.senderTimestamp, direction: "in", status: "received", unread: true, snr: message.snr, pathLen: message.pathLen });
-    return added && !channelIsMuted(key) ? 1 : 0;
+    addMessage({ id: messageId("channel", key, message.senderTimestamp, message.text), key, text: message.text, timestamp: message.senderTimestamp, direction: "in", status: "received", unread: true, snr: message.snr, pathLen: message.pathLen });
   }
-  return 0;
 }
 
 async function saveOwnLocation(latitude,longitude){
@@ -765,7 +777,6 @@ async function refreshContacts() {
 async function syncMessages() {
   // Leave the radio's queue intact until its identity and channel mutes are available.
   if (!incomingNotificationsReady) return;
-  let added = 0;
   while (incomingNotificationsReady) {
     const waiting = await connection.syncNextMessage();
     if (!waiting) break;
@@ -773,11 +784,8 @@ async function syncMessages() {
       pendingIncomingMessages.push(waiting);
       break;
     }
-    added += ingestWaiting(waiting);
+    ingestWaiting(waiting);
   }
-  added += unannouncedMessages;
-  unannouncedMessages = 0;
-  if (added && incomingNotificationsReady) toast(`${added} new message${added === 1 ? "" : "s"}`, "warn");
 }
 
 async function refreshStats() {
@@ -892,7 +900,7 @@ async function syncAll() {
     try { state.channels = (await connection.getChannels()).filter((item) => item.name); } catch { state.channels = []; }
     normalizeTargets();
     incomingNotificationsReady = true;
-    for (const item of pendingIncomingMessages.splice(0)) unannouncedMessages += ingestWaiting(item);
+    for (const item of pendingIncomingMessages.splice(0)) ingestWaiting(item);
     await syncMessages();
     await refreshStats();
     await refreshUltimate();
@@ -1201,8 +1209,7 @@ function renderMessages() {
     bubble.querySelector(".message-unread-marker").hidden = !unread;
     let author = bubble.querySelector('.room-author');
     if (message.authorPrefix) {
-      const matches = state.contacts.filter((contact) => hex(contact.publicKey).startsWith(message.authorPrefix));
-      const name = matches.length === 1 ? (matches[0].advName || `Author ${message.authorPrefix}`) : `Author ${message.authorPrefix}`;
+      const name = roomAuthor(message.authorPrefix);
       if (!author) { author = element('strong', 'room-author'); bubble.prepend(author); }
       if (author.textContent !== name) author.textContent = name;
     } else if (author) author.remove();
@@ -1670,7 +1677,7 @@ async function sendMessage(event, quickText = null) {
       if (early >= 0) { recentAcks.splice(early, 1); outgoing.status = "delivered"; }
     }
     persistHistory();
-    toast("Message queued");
+    toast("Message queued for " + info.name);
   } catch (error) {
     outgoing.status = "failed";
     persistHistory();
@@ -1910,7 +1917,7 @@ function bindConnectionEvents(radio) {
   pendingIncomingMessages = [];
   const receive = (item) => {
     if (!incomingNotificationsReady) pendingIncomingMessages.push(item);
-    else unannouncedMessages += ingestWaiting(item);
+    else ingestWaiting(item);
   };
   radio.on(Constants.ResponseCodes.ContactMsgRecv, (message) => receive({ contactMessage: message }));
   radio.on(Constants.ResponseCodes.ChannelMsgRecv, (message) => receive({ channelMessage: message }));
@@ -1942,7 +1949,7 @@ function bindConnectionEvents(radio) {
   radio.on(Constants.PushCodes.Advert, () => { if (radio.ready) exclusive(refreshContacts).catch(() => {}); });
   radio.on(Constants.PushCodes.SendConfirmed, (confirmation) => {
     const pending = [...state.messages].reverse().find((item) => item.direction === "out" && (item.key.startsWith("dm:") || item.key.startsWith("room:")) && item.status === "queued" && Number.isInteger(item.expectedAckCrc) && item.expectedAckCrc === confirmation.ackCode);
-    if (pending) { pending.status = "delivered"; persistHistory(); renderMessages(); toast(pending.key.startsWith("room:") ? "Delivered to room server" : "Direct message delivered"); }
+    if (pending) { pending.status = "delivered"; persistHistory(); renderMessages(); toast("Delivered to " + (targetInfo(pending.key)?.name || historyConversation(pending.key).name)); }
     else if (Number.isInteger(confirmation.ackCode) && !secureComs.noteRadioAck(radio, confirmation.ackCode)) { recentAcks.push({code: confirmation.ackCode, time: Date.now()}); while (recentAcks.length > 40 || recentAcks[0]?.time < Date.now() - 60000) recentAcks.shift(); }
   });
   radio.on(Constants.PushCodes.LogRxData, (sample) => {

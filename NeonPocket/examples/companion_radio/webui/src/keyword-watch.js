@@ -12,7 +12,7 @@ export function findMatches(message,terms) {
   const text=String(message).toLocaleLowerCase();
   return terms.filter(term=>text.includes(term.toLocaleLowerCase()));
 }
-export function createKeywordWatch({toast,targetInfo}) {
+export function createKeywordWatch({toast,messageSource}) {
   const $=id=>document.getElementById(id),configKey='meshcore-keyword-watch-v1',eventsKey='meshcore-keyword-events-v1';
   let config={enabled:true,preview:false,terms:[]},events=[];
   try {const c=JSON.parse(localStorage.getItem(configKey)||'null');if(c&&Array.isArray(c.terms)){config={enabled:!!c.enabled,preview:!!c.preview,terms:parseTerms(c.terms.filter(x=>typeof x==='string').join('\n'))};}}catch{}
@@ -32,10 +32,10 @@ export function createKeywordWatch({toast,targetInfo}) {
   function check(item, {muted=false} = {}){
     if(!config.enabled||!config.terms.length||item.direction!=='in'||events.some(e=>e.id===item.id))return;
     const found=findMatches(item.text,config.terms);if(!found.length)return;
-    const target=targetInfo(item.key);const source=target?.name|| (item.key.startsWith('ch:')?`Channel ${item.key.slice(3)}`:'Direct message');
+    const source=messageSource(item).label;
     const entry={id:item.id,source:source+(muted?' (muted)':''),matches:found.join(', '),message:item.text,time:Date.now()};events.unshift(entry);events=events.slice(0,50);
     try{localStorage.setItem(eventsKey,JSON.stringify(events));}catch{}render();if(muted)return;toast(`Word match: ${found[0]} · ${source}`,'warn');
-    const body=config.preview?`${source}: ${item.text}`:`${source} matched “${found[0]}”. Open MeshCore to read it.`;
+    const body=config.preview?`${source}\n${item.text}`:`${source} · Matched “${found[0]}”`;
     desktop('MeshCore word alert',body);
   }
   render();return {check};

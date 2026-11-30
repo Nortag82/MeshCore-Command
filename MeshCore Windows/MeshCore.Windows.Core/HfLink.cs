@@ -9,7 +9,8 @@ public enum HfStatus { AwaitingApproval, Sending, Sent, Delivered, Unconfirmed, 
 public sealed record HfMessage(Guid Id, string From, string To, string Text, string Requester, string RequesterCall,
     DateTimeOffset Created, DateTimeOffset Updated, bool Incoming, bool Simulated, HfStatus Status, string Detail = "",
     Guid Attempt = default, DateTimeOffset? Sent = null, DateTimeOffset? Delivered = null,
-    HfMessageFormat Format = HfMessageFormat.HfLink);
+    HfMessageFormat Format = HfMessageFormat.HfLink, bool Unread = false);
+public sealed record HfInboxUnread(int Count = 0, HfMessage? Latest = null);
 public sealed record HfAudit(DateTimeOffset Time, string Actor, string Event, Guid? Message);
 public sealed record HfHeardStation(string Callsign, DateTimeOffset LastHeard, HfMessageFormat LastFormat, bool Simulated, string Grid = "");
 public sealed record Js8BandDecode(DateTimeOffset Time, int? Dial, int Offset, int? Snr, string Text, int? Bits = null, int? Speed = null, bool Directed = false)
@@ -190,7 +191,7 @@ public sealed class HfLink
         }
     }
 
-    public HfMessage? RecordJs8Received(Js8Received received, HfMessageFormat format)
+    public HfMessage? RecordJs8Received(Js8Received received, HfMessageFormat format, bool unread = false)
     {
         long second = received.Time.ToUnixTimeSeconds();
         byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes($"{received.From}\n{received.To}\n{second}\n{received.Text}"));
@@ -204,7 +205,7 @@ public sealed class HfLink
             deleted.Parameters.AddWithValue("$id", key);
             if (deleted.ExecuteScalar() is not null || Read<HfMessage>(db, "messages", key) is not null) return null;
             var message = new HfMessage(id, received.From, received.To, received.Text, "", "", received.Time,
-                DateTimeOffset.UtcNow, true, false, HfStatus.Received, Format: format);
+                DateTimeOffset.UtcNow, true, false, HfStatus.Received, Format: format, Unread: unread && format == HfMessageFormat.Js8Direct);
             Write(db, "messages", key, message);
             return message;
         }
@@ -423,6 +424,37 @@ public sealed class HfLink
         {
             using var db = Open();
             return ReadAll<HfMessage>(db, "messages", limit).ToArray();
+        }
+    }
+
+    public HfInboxUnread Js8Unread()
+    {
+        lock (_gate)
+        {
+            using var db = Open();
+            using var query = db.CreateCommand();
+            query.CommandText = """
+                SELECT value, COUNT(*) OVER () FROM messages
+                WHERE json_extract(value, '$.Unread') = 1 AND json_extract(value, '$.Incoming') = 1
+                    AND json_extract(value, '$.Format') = $format
+                ORDER BY json_extract(value, '$.Created') DESC, rowid DESC LIMIT 1
+                """;
+            query.Parameters.AddWithValue("$format", (int)HfMessageFormat.Js8Direct);
+            using var reader = query.ExecuteReader();
+            return reader.Read() ? new(reader.GetInt32(1), JsonSerializer.Deserialize<HfMessage>(reader.GetString(0))) : new();
+        }
+    }
+
+    public void MarkJs8Read(HfMessage message)
+    {
+        if (!message.Unread || !message.Incoming || message.Format != HfMessageFormat.Js8Direct) return;
+        lock (_gate)
+        {
+            using var db = Open();
+            using var update = db.CreateCommand();
+            update.CommandText = "UPDATE messages SET value=json_set(value, '$.Unread', json('false')) WHERE id=$id";
+            update.Parameters.AddWithValue("$id", IncomingKey(message.Simulated, message.To, message.From, message.Id));
+            update.ExecuteNonQuery();
         }
     }
 

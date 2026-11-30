@@ -33,6 +33,10 @@ internal sealed class HfJs8View : UserControl
     private readonly Label _repeatStatus = new() { AutoSize = true, Visible = false, Anchor = AnchorStyles.Left };
     private QueueProbe? _queueProbe;
     private readonly Action<HfMessage> _received;
+    private readonly Action<HfInboxUnread>? _unreadChanged;
+    private readonly Button _inboxAlert;
+    private readonly System.Windows.Forms.Timer _alertPulse = new() { Interval = 800 };
+    private HfInboxUnread _unread = new();
     private readonly TabControl _tabs = new HfLinkTheme.Tabs { Dock = DockStyle.Fill };
     private readonly TabPage _inbox = new("Inbox"), _chat = new("Chat"), _contacts = new("Contacts");
     private readonly TextBox _chatSearch = new() { Name = "hfLinkChatSearchText", Width = 240, Visible = false,
@@ -89,7 +93,7 @@ internal sealed class HfJs8View : UserControl
     private int? _relayMessageId;
 
     public HfJs8View(string directory, bool connectAllowed, Func<Task> returnToRadio, Action<HfMessage> received,
-        HfContactsMap? contactMap = null)
+        HfContactsMap? contactMap = null, Action<HfInboxUnread>? unreadChanged = null)
     {
         _store = new HfLink(Path.Combine(directory, "hflink-native.sqlite3"), stationSimulation: false);
         _settings = _store.Js8Settings();
@@ -105,6 +109,7 @@ internal sealed class HfJs8View : UserControl
         string? phy = Js8PhyLab.Executable();
         _connectAllowed = connectAllowed;
         _received = received;
+        _unreadChanged = unreadChanged;
         _contactMap = contactMap;
         Dock = DockStyle.Fill;
         AccessibleName = "HFLink for JS8Call";
@@ -150,6 +155,21 @@ internal sealed class HfJs8View : UserControl
         var toolbar = Row(back, title, openBroadcast, settings, _dial, _heartbeatButton, _heartbeatNow, _installJs8,
             _waterfallToggle, _activity, _stopTx);
         toolbar.Margin = new Padding(0, 0, 0, 5);
+        _inboxAlert = Button("New message in HFLink", () =>
+        {
+            OpenUnreadInbox();
+            return Task.CompletedTask;
+        });
+        _inboxAlert.Name = "hfLinkUnreadAlert";
+        _inboxAlert.Visible = false;
+        _alertPulse.Tick += (_, _) => PaintInboxAlert(dim: _inboxAlert.BackColor == Color.FromArgb(146, 37, 50));
+        VisibleChanged += (_, _) =>
+        {
+            if (!Disposing && !IsDisposed)
+                _alertPulse.Enabled = _unread.Count > 0 && Visible && !SystemInformation.HighContrast && SystemInformation.IsMenuAnimationEnabled;
+        };
+        toolbar.Controls.Add(_inboxAlert);
+        toolbar.Controls.SetChildIndex(_inboxAlert, 2);
         toolbar.Controls.Add(_repeatStatus);
         layout.Controls.Add(toolbar, 0, 0);
         layout.Controls.Add(_status, 0, 1);
@@ -175,6 +195,12 @@ internal sealed class HfJs8View : UserControl
         });
         _inboxRows.Name = "hfLinkInbox";
         _inboxRows.CurrentCellChanged += (_, _) => _inboxBody.Text = _inboxRows.SelectedItem?.Text ?? "";
+        _inboxRows.CellClick += (_, args) => { if (args.RowIndex >= 0) ReadSelectedInboxMessage(); };
+        _inboxRows.KeyUp += (_, args) =>
+        {
+            if (args.KeyCode is Keys.Up or Keys.Down or Keys.PageUp or Keys.PageDown or Keys.Home or Keys.End or Keys.Enter)
+                ReadSelectedInboxMessage();
+        };
         var inboxFooter = new TableLayoutPanel { AutoSize = true, ColumnCount = 1, RowCount = 2 };
         inboxFooter.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         inboxFooter.RowStyles.Add(new RowStyle(SizeType.Absolute, _inboxBody.Height + _inboxBody.Margin.Vertical));
@@ -319,6 +345,7 @@ internal sealed class HfJs8View : UserControl
         SendOnEnter(_broadcastDraft, _broadcast);
         HfLinkTheme.Apply(this);
         SetStatus(_connectAllowed ? "Configure your HF station in Settings." : "JS8Call connection is disabled in this test or preview.");
+        RefreshUnread();
         MarkRowsDirty(_inbox, _chat, _contacts);
         SetActions();
     }
@@ -556,7 +583,7 @@ internal sealed class HfJs8View : UserControl
             foreach (var message in messages.EnumerateArray())
                 if (Js8CallClient.Text(message, "type") is "READ" or "UNREAD" && message.TryGetProperty("params", out var fields) &&
                     Js8CallClient.DecodeReceived(fields) is { } stored)
-                    changed |= StoreReceived(stored, notify: false);
+                    changed |= StoreReceived(stored, notify: false, unread: Js8CallClient.Text(message, "type") == "UNREAD");
             if (changed) MarkRowsDirty(_inbox, _chat);
         }
     }
@@ -577,7 +604,7 @@ internal sealed class HfJs8View : UserControl
         return new(call, Js8CallClient.Time(parameters), HfMessageFormat.Js8Direct, false, grid);
     }
 
-    private bool StoreReceived(Js8Received incoming, bool notify)
+    private bool StoreReceived(Js8Received incoming, bool notify, bool unread = true)
     {
         if (incoming.From == _callsign || _callsign.Length == 0) return false;
         bool own = incoming.To == _callsign;
@@ -604,7 +631,8 @@ internal sealed class HfJs8View : UserControl
         }
         if (incoming.Command is not ("" or "MSG") && !(publicChat && incoming.Command == "CQ")) return false;
         if (incoming.Text.Length == 0) return false;
-        if (_store.RecordJs8Received(incoming, publicChat ? HfMessageFormat.Js8Public : HfMessageFormat.Js8Direct) is not { } message) return false;
+        if (_store.RecordJs8Received(incoming, publicChat ? HfMessageFormat.Js8Public : HfMessageFormat.Js8Direct, unread) is not { } message) return false;
+        if (message.Unread) RefreshUnread();
         if (notify)
         {
             MarkRowsDirty(publicChat ? _chat : _inbox);
@@ -929,7 +957,54 @@ internal sealed class HfJs8View : UserControl
         if (isPublic && clearFilter) _chatSearch.Clear();
         RefreshVisibleRows();
         if (isPublic) _chatRows.SelectItem(message.Id);
-        else _inboxRows.SelectItem(message.Id);
+        else
+        {
+            _inboxRows.SelectItem(message.Id);
+            if (_inboxRows.SelectedItem?.Id == message.Id) ReadSelectedInboxMessage();
+        }
+    }
+
+    internal void OpenUnreadInbox()
+    {
+        if (_unread.Latest is { } latest) SelectMessage(latest, clearFilter: true);
+        else _tabs.SelectedTab = _inbox;
+        _inboxRows.Focus();
+    }
+
+    private void ReadSelectedInboxMessage()
+    {
+        if (_inboxRows.UpdatingItems || _inboxRows.SelectedItem is not { Unread: true } selected) return;
+        try
+        {
+            _store.MarkJs8Read(selected);
+            RefreshUnread();
+            MarkRowsDirty(_inbox);
+            RefreshVisibleRows();
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException error) { SetStatus($"Could not mark the message as read. {error.Message}"); }
+    }
+
+    private void RefreshUnread()
+    {
+        _unread = _store.Js8Unread();
+        bool unread = _unread.Latest is { };
+        if (_unread.Latest is { } latest)
+        {
+            string messages = _unread.Count == 1 ? "New message" : $"{_unread.Count} new messages";
+            _inboxAlert.Text = $"{messages} in HFLink · From {latest.From}";
+            PaintInboxAlert(dim: false);
+        }
+        _inboxAlert.Visible = unread;
+        _alertPulse.Enabled = unread && Visible && !SystemInformation.HighContrast && SystemInformation.IsMenuAnimationEnabled;
+        _unreadChanged?.Invoke(_unread);
+    }
+
+    private void PaintInboxAlert(bool dim)
+    {
+        if (SystemInformation.HighContrast) return;
+        _inboxAlert.BackColor = dim ? Color.FromArgb(93, 26, 41) : Color.FromArgb(146, 37, 50);
+        _inboxAlert.ForeColor = Color.White;
+        _inboxAlert.FlatAppearance.BorderColor = Color.FromArgb(248, 115, 127);
     }
 
     private void ComposeTo(string callsign)
@@ -1049,7 +1124,7 @@ internal sealed class HfJs8View : UserControl
     private static HfVirtualGrid<HfMessage> MessageGrid() => new(message => message.Id,
         ("Time", message => message.Created.ToLocalTime().ToString("g")), ("From", message => message.From), ("To", message => message.To),
         ("Status", message => message.Status == HfStatus.Submitted ? "Submitted to JS8Call" :
-            message.Simulated ? $"Simulation · {message.Status}" : message.Status.ToString()), ("Message", message => message.Text));
+            message.Unread ? "Unread" : message.Simulated ? $"Simulation · {message.Status}" : message.Status.ToString()), ("Message", message => message.Text));
 
     private static void AddGrid(Control container, DataGridView grid, Control? actions = null)
     {
@@ -1099,6 +1174,7 @@ internal sealed class HfJs8View : UserControl
         if (MessageBox.Show(owner, prompt, "Delete HFLink message",
             MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return false;
         _store.DeleteMessage(message);
+        if (message.Unread) RefreshUnread();
         return true;
     }
 
@@ -1123,6 +1199,7 @@ internal sealed class HfJs8View : UserControl
             _broadcastTimer.Dispose();
             _heartbeatTimer.Dispose();
             _rowRefresh.Dispose();
+            _alertPulse.Dispose();
             _installerDownload?.Cancel();
             _lifetime?.Cancel();
         }
