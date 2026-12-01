@@ -31,7 +31,14 @@ internal sealed class Js8PhyLab : UserControl
     };
     internal bool IsTransmitting { get; private set; }
     internal event Action? TransmitStateChanged;
+    private bool _txInhibited;
     private bool UseClean => _engine.SelectedIndex == 1;
+
+    internal void SetTransmitInhibited(bool inhibited)
+    {
+        _txInhibited = inhibited;
+        SetTxActions();
+    }
     private readonly ComboBox _mode = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 100, AccessibleName = "Decode speed" };
     private readonly ComboBox _audio = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 245, AccessibleName = "Radio audio input" };
     private readonly NumericUpDown _offset = new() { Minimum = 100, Maximum = 3500, Value = 1500, Width = 75, AccessibleName = "Preferred audio offset in hertz" };
@@ -159,7 +166,7 @@ internal sealed class Js8PhyLab : UserControl
     private void SetTxActions()
     {
         _target.Enabled = _message.Enabled = _operation is null && UseClean;
-        _send.Enabled = IsTransmitting || _operation is null && UseClean && _transmit is not null &&
+        _send.Enabled = IsTransmitting || !_txInhibited && _operation is null && UseClean && _transmit is not null &&
             Js8LabTransmitter.SupportsPtt(_station);
         _send.Text = IsTransmitting ? "Stop test TX" : "Transmit test…";
     }

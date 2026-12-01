@@ -75,6 +75,7 @@ internal sealed class Js8ManagedModem
             CATSerialRate={station.CatBaud}
             Polling=1
             MonitorLastUsed=true
+            HoldPTT=false
             PTTMethod=@Variant(\0\0\0\x7f\0\0\0\x1eTransceiverFactory::PTTMethod\0\0\0\0\x{ptt.Length + 1:x}{ptt}\0)
             PTTport={station.SerialPort}
             TxDelay={station.TxDelay}
@@ -116,16 +117,29 @@ internal sealed class Js8ManagedModem
         }
     }
 
-    internal async Task StopAsync()
+    internal async Task StopAsync(bool emergency = false)
     {
         if (_process is not { } process) return;
-        await CloseProcessAsync(process, Profile);
+        if (emergency)
+        {
+            try { await CloseProcessAsync(process, Profile, TimeSpan.FromSeconds(2)); }
+            catch (IOException)
+            {
+                if (!process.HasExited)
+                {
+                    try { process.Kill(); }
+                    catch (InvalidOperationException) when (process.HasExited) { }
+                    await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(2));
+                }
+            }
+        }
+        else await CloseProcessAsync(process, Profile);
         process.Dispose();
         _process = null;
         _backgrounded = false;
     }
 
-    internal static async Task CloseProcessAsync(Process process, string profile)
+    internal static async Task CloseProcessAsync(Process process, string profile, TimeSpan? grace = null)
     {
         if (process.HasExited) return;
         IntPtr main = WindowsFor(process.Id).FirstOrDefault(item =>
@@ -133,7 +147,7 @@ internal sealed class Js8ManagedModem
         if (main == IntPtr.Zero || !PostMessage(main, 0x0010, IntPtr.Zero, IntPtr.Zero))
             throw new IOException("Close the HFLink modem window before restarting it.");
 
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        using var timeout = new CancellationTokenSource(grace ?? TimeSpan.FromSeconds(8));
         try { await process.WaitForExitAsync(timeout.Token); }
         catch (OperationCanceledException)
         {

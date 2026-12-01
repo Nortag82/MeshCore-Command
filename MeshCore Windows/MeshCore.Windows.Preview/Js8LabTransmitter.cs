@@ -6,6 +6,39 @@ using NAudio.Wave.SampleProviders;
 
 namespace MeshCore.Windows.Preview;
 
+internal sealed class Js8PttLease(Action<bool> setLine, Action closePort)
+{
+    private readonly object _gate = new();
+    private bool _asserted;
+    private bool _released;
+
+    internal void Assert(CancellationToken stop)
+    {
+        lock (_gate)
+        {
+            stop.ThrowIfCancellationRequested();
+            if (_released) throw new OperationCanceledException(stop);
+            _asserted = true;
+            setLine(true);
+        }
+    }
+
+    internal void Release()
+    {
+        lock (_gate)
+        {
+            _released = true;
+            if (!_asserted) return;
+            try { setLine(false); }
+            catch (Exception error) when (error is IOException or InvalidOperationException or UnauthorizedAccessException)
+            {
+                closePort();
+            }
+            _asserted = false;
+        }
+    }
+}
+
 internal static class Js8LabTransmitter
 {
     internal static bool SupportsPtt(Js8StationSettings? station) => station?.Ptt is "VOX" or "RTS" or "DTR";
@@ -46,22 +79,36 @@ internal static class Js8LabTransmitter
         var start = DateTimeOffset.FromUnixTimeMilliseconds((eligible / period + 1) * period);
         report($"Waiting for the {start:HH:mm:ss} UTC slot · {frames} frame(s).");
         await WaitUntilAsync(start - lead, stop);
-        stop.ThrowIfCancellationRequested();
+        using var cutoff = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        cutoff.CancelAfter(lead + wave.TotalTime + TimeSpan.FromSeconds(1));
+        var ptt = new Js8PttLease(asserted => SetPtt(port, station.Ptt, asserted), () => port?.Close());
+        using var release = cutoff.Token.UnsafeRegister(_ =>
+        {
+            try { ptt.Release(); }
+            catch (Exception error) when (error is IOException or InvalidOperationException or UnauthorizedAccessException)
+            {
+                System.Diagnostics.Debug.WriteLine(error);
+            }
+        }, null);
         try
         {
-            SetPtt(port, station.Ptt, asserted: true);
-            await WaitUntilAsync(start, stop);
-            stop.ThrowIfCancellationRequested();
+            ptt.Assert(cutoff.Token);
+            await WaitUntilAsync(start, cutoff.Token);
+            cutoff.Token.ThrowIfCancellationRequested();
             if (DateTimeOffset.UtcNow - start > TimeSpan.FromMilliseconds(400))
                 throw new InvalidOperationException("Windows missed the transmit slot. Try sending again.");
             report($"Transmitting {frames} frame(s) · {periodSeconds} s slots.");
             output.Play();
-            await finished.Task.WaitAsync(wave.TotalTime + TimeSpan.FromSeconds(3), stop);
+            await finished.Task.WaitAsync(cutoff.Token);
+        }
+        catch (OperationCanceledException) when (!stop.IsCancellationRequested && cutoff.IsCancellationRequested)
+        {
+            throw new TimeoutException("HF Lab reached its TX time limit. Verify the radio is back in RX.");
         }
         finally
         {
-            try { output.Stop(); }
-            finally { SetPtt(port, station.Ptt, asserted: false); }
+            try { ptt.Release(); }
+            finally { output.Stop(); }
         }
     }
 

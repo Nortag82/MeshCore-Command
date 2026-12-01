@@ -14,6 +14,10 @@ internal sealed class HfJs8View : UserControl
     private readonly HfLink _store;
     private readonly Js8ManagedModem _modem = new();
     private readonly HfWaterfallView _waterfall = new();
+    private readonly TrackBar _txAudio = new() { Name = "hfLinkTxAudioLevel", AccessibleName = "TX audio level",
+        Minimum = 0, Maximum = 45, TickFrequency = 5, Width = 165, AutoSize = false, Height = 32 };
+    private readonly Label _txAudioValue = new() { AutoSize = true, Anchor = AnchorStyles.Left };
+    private readonly Button _applyTxAudio;
     private readonly RowStyle _waterfallRow = new(SizeType.Absolute, 162);
     private readonly bool _connectAllowed;
     private readonly Js8PhyLab? _lab;
@@ -36,6 +40,7 @@ internal sealed class HfJs8View : UserControl
     private readonly Action<HfInboxUnread>? _unreadChanged;
     private readonly Button _inboxAlert;
     private readonly System.Windows.Forms.Timer _alertPulse = new() { Interval = 800 };
+    private readonly System.Windows.Forms.Timer _managedPttWatchdog = new();
     private HfInboxUnread _unread = new();
     private readonly TabControl _tabs = new HfLinkTheme.Tabs { Dock = DockStyle.Fill };
     private readonly TabPage _inbox = new("Inbox"), _chat = new("Chat"), _contacts = new("Contacts");
@@ -87,6 +92,9 @@ internal sealed class HfJs8View : UserControl
     private CancellationTokenSource? _installerDownload;
     private string _callsign = "";
     private bool _sending;
+    private bool _txHalted;
+    private bool _haltInProgress;
+    private readonly Button _resumeModem;
     private bool _leaving;
     private bool _resumeManagedAfterLab;
     private bool _js8Installed;
@@ -142,7 +150,23 @@ internal sealed class HfJs8View : UserControl
             RefreshWaterfall();
             return Task.CompletedTask;
         });
-        _stopTx = Button("Stop TX", StopTransmissionAsync);
+        _stopTx = Button("Stop TX", () => StopTransmissionAsync());
+        _stopTx.Name = "hfLinkStopTx";
+        _managedPttWatchdog.Tick += async (_, _) =>
+        {
+            _managedPttWatchdog.Stop();
+            await StopTransmissionAsync(watchdog: true);
+        };
+        _resumeModem = Button("Resume modem", () =>
+        {
+            if (_haltInProgress || !_txHalted) return Task.CompletedTask;
+            _txHalted = false;
+            _activity.Text = "";
+            SetActions();
+            StartManagedModem();
+            return Task.CompletedTask;
+        });
+        _resumeModem.Name = "hfLinkResumeModem";
         _dial = Button("Dial…", SetDialAsync);
         _heartbeatButton = Button("Start heartbeat…", ToggleHeartbeatAsync);
         _heartbeatButton.Name = "hfLinkHeartbeat";
@@ -155,7 +179,7 @@ internal sealed class HfJs8View : UserControl
             Font = new Font("Segoe UI", 14, FontStyle.Bold), Margin = new Padding(8, 0, 14, 0)
         };
         var toolbar = Row(back, title, openBroadcast, settings, _dial, _heartbeatButton, _heartbeatNow, _installJs8,
-            _waterfallToggle, _activity, _stopTx);
+            _waterfallToggle, _activity, _stopTx, _resumeModem);
         toolbar.Margin = new Padding(0, 0, 0, 5);
         _inboxAlert = Button("New message in HFLink", () =>
         {
@@ -175,7 +199,20 @@ internal sealed class HfJs8View : UserControl
         toolbar.Controls.Add(_repeatStatus);
         layout.Controls.Add(toolbar, 0, 0);
         layout.Controls.Add(_status, 0, 1);
-        layout.Controls.Add(_waterfall, 0, 2);
+        _txAudio.Value = 45 - (_settings.Station?.TxAudioAttenuationDb ?? 0);
+        _applyTxAudio = Button("Apply", ApplyTxAudioAsync);
+        _applyTxAudio.Name = "hfLinkApplyTxAudio";
+        _txAudio.ValueChanged += (_, _) => { ShowTxAudio(); SetActions(); };
+        ShowTxAudio();
+        var waterfallArea = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
+        waterfallArea.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        waterfallArea.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        var txControls = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown,
+            WrapContents = false, Padding = new Padding(8, 0, 0, 0) };
+        txControls.Controls.AddRange([new Label { Text = "TX audio level", AutoSize = true }, _txAudio, _txAudioValue, _applyTxAudio]);
+        waterfallArea.Controls.Add(_waterfall, 0, 0);
+        waterfallArea.Controls.Add(txControls, 1, 0);
+        layout.Controls.Add(waterfallArea, 0, 2);
         _tabs.Name = "hfLinkJs8Tabs";
         _tabs.TabPages.AddRange([_chat, _contacts]);
         if (phy is not null)
@@ -401,7 +438,7 @@ internal sealed class HfJs8View : UserControl
 
     private void StartManagedModem()
     {
-        if (!_connectAllowed) return;
+        if (!_connectAllowed || _txHalted) return;
         string? executable = Js8CallPrerequisite.FindExecutable();
         _js8Installed = executable is not null;
         SetActions();
@@ -453,17 +490,25 @@ internal sealed class HfJs8View : UserControl
         await StopManagedModemAsync();
     }
 
-    private async Task StopManagedModemAsync()
+    private async Task StopManagedModemAsync(bool emergency = false)
     {
-        if (_lifetime is not null)
+        _managedPttWatchdog.Stop();
+        var lifetime = _lifetime;
+        var connection = _connection;
+        try
         {
-            await _lifetime.CancelAsync();
-            if (_connection is not null) await _connection;
-            _lifetime.Dispose();
+            var cancelled = lifetime?.CancelAsync() ?? Task.CompletedTask;
+            if (emergency) await _modem.StopAsync(emergency: true);
+            await cancelled;
+            if (connection is not null) await connection;
+        }
+        finally
+        {
+            lifetime?.Dispose();
             _lifetime = null;
             _connection = null;
+            if (!emergency) await _modem.StopAsync();
         }
-        await _modem.StopAsync();
     }
 
     private void SaveDrafts() => _store.SaveJs8Drafts(new(_destination.Text, _draft.Text, _broadcastDraft.Text));
@@ -586,7 +631,19 @@ internal sealed class HfJs8View : UserControl
             data.Params.ValueKind == JsonValueKind.Object && data.Params.TryGetProperty("PTT", out var ptt) &&
             ptt.ValueKind is JsonValueKind.True or JsonValueKind.False)
         {
-            _activity.Text = ptt.GetBoolean() ? "TX active" : "RX";
+            bool on = ptt.GetBoolean();
+            if (data.Type == "RIG.PTT" && _client is not null)
+            {
+                // Poll responses describe logical TX activity. Only the real PTT-off event clears the deadline.
+                if (!on) _managedPttWatchdog.Stop();
+                else if (!_txHalted && !_managedPttWatchdog.Enabled)
+                {
+                    int slotSeconds = new Js8ReceiveSlots(_settings.Station?.Speed ?? 0).PeriodSeconds;
+                    _managedPttWatchdog.Interval = (slotSeconds + 5) * 1000;
+                    _managedPttWatchdog.Start();
+                }
+            }
+            _activity.Text = on || _managedPttWatchdog.Enabled ? "TX active" : "RX";
             SetActions();
         }
         else if (data.Type == "TX.QUEUE_DEPTH" && _queueProbe is { } probe &&
@@ -765,13 +822,13 @@ internal sealed class HfJs8View : UserControl
 
     private async Task<bool> SubmitAsync(string command, string to, string body, HfMessageFormat format, string? ackPeer = null)
     {
-        if (_sending || _client is not { } client || _lifetime is null || _callsign.Length == 0) return false;
+        if (_txHalted || _sending || _client is not { } client || _lifetime is null || _callsign.Length == 0) return false;
         _sending = true;
         SetActions();
         try
         {
             if (!ConfirmTransmission(command)) return false;
-            if (!ReferenceEquals(client, _client) || _lifetime is null) throw new IOException("JS8Call disconnected during confirmation.");
+            if (_txHalted || !ReferenceEquals(client, _client) || _lifetime is null) throw new IOException("JS8Call stopped or disconnected during confirmation.");
             var stop = _lifetime.Token;
             await _store.SubmitJs8Async(_callsign, to, body, format, () => client.RequestAsync("TX.SEND_MESSAGE", command, stop),
                 dialHz: _settings.Station?.DialHz, ackPeer: ackPeer);
@@ -940,6 +997,8 @@ internal sealed class HfJs8View : UserControl
         _store.SaveJs8Settings(dialog.Settings);
         _settings = dialog.Settings;
         _lab?.SetStation(_settings.Station);
+        _txAudio.Value = 45 - (_settings.Station?.TxAudioAttenuationDb ?? 0);
+        ShowTxAudio();
         _relayMessageId = null;
         EnterView();
         SetActions();
@@ -948,7 +1007,7 @@ internal sealed class HfJs8View : UserControl
     private async Task LabTransmitAsync(Js8StationSettings station, string wav, int mode, int frames,
         Action<string> report, CancellationToken stop)
     {
-        if (!_connectAllowed || _settings.Station != station || _sending || _activity.Text == "TX active")
+        if (!_connectAllowed || _txHalted || _settings.Station != station || _sending || _activity.Text == "TX active")
             throw new InvalidOperationException("Wait for an idle modem and check the station settings before transmitting.");
         bool restart = _modem.IsRunning;
         bool paused = false;
@@ -1002,14 +1061,39 @@ internal sealed class HfJs8View : UserControl
         }
     }
 
-    private async Task StopTransmissionAsync()
+    private async Task StopTransmissionAsync(bool watchdog = false)
     {
-        if (_lab?.IsTransmitting == true) await _lab.StopAsync();
+        if (_haltInProgress) return;
+        _txHalted = _haltInProgress = true;
+        _managedPttWatchdog.Stop();
         StopSchedules();
         SetActions();
-        if (_client is not { } client || _lifetime is null || _callsign.Length == 0) return;
-        await client.RequestAsync("RIG.TX_HALT", "", _lifetime.Token);
-        SetStatus("Stop requested on the modem.");
+        SetStatus("Stopping TX and closing the modem…");
+        try
+        {
+            if (_lab?.IsTransmitting == true) await _lab.StopAsync();
+            if (_client is { } client)
+            {
+                using var deadline = new CancellationTokenSource(TimeSpan.FromMilliseconds(800));
+                try { await client.RequestAsync("RIG.TX_HALT", "", deadline.Token); }
+                catch (Exception error) when (error is IOException or SocketException or OperationCanceledException or InvalidOperationException) { }
+            }
+            await StopManagedModemAsync(emergency: true);
+            _activity.Text = "Stopped";
+            SetStatus(watchdog
+                ? "PTT timeout. The modem was closed. Verify the radio is back in RX before resuming."
+                : "Modem stopped. Verify the radio is back in RX before resuming.");
+        }
+        catch (Exception error) when (error is IOException or SocketException or InvalidOperationException or Win32Exception or
+            TimeoutException or UnauthorizedAccessException or OperationCanceledException)
+        {
+            SetStatus($"Modem shutdown failed. Switch the radio off. {error.Message}");
+        }
+        finally
+        {
+            _haltInProgress = false;
+            SetActions();
+        }
     }
 
     private async Task SetDialAsync()
@@ -1164,13 +1248,59 @@ internal sealed class HfJs8View : UserControl
         _draft.Focus();
     }
 
+    private void ShowTxAudio()
+    {
+        _txAudioValue.Text = _txAudio.Value == 45 ? "0 dB (full audio)" : $"−{45 - _txAudio.Value} dB";
+    }
+
+    private async Task ApplyTxAudioAsync()
+    {
+        if (_settings.Station is not { } station || _sending || _activity.Text == "TX active" || _txHalted) return;
+        var updated = _settings with { Station = station with { TxAudioAttenuationDb = 45 - _txAudio.Value } };
+        bool restart = _modem.IsRunning;
+        _sending = true;
+        SetActions();
+        try
+        {
+            if (restart)
+            {
+                if (_client is not { } client || _lifetime is null || _activity.Text != "RX")
+                    throw new InvalidOperationException("Wait for the modem to connect before changing TX audio.");
+                var probe = new QueueProbe(client.ReserveRequestId(),
+                    new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously), null);
+                _queueProbe = probe;
+                try
+                {
+                    if (await QueryTransmitQueueAsync(client, probe, _lifetime.Token) != 0 || probe.Cancelled ||
+                        !ReferenceEquals(client, _client) || _activity.Text != "RX")
+                        throw new InvalidOperationException("Wait until the modem transmit queue is clear.");
+                }
+                finally { _queueProbe = null; }
+                StopSchedules();
+                await StopManagedModemAsync();
+            }
+            _store.SaveJs8Settings(updated);
+            _settings = updated;
+            _lab?.SetStation(updated.Station);
+            SetStatus(restart ? "TX audio saved. Restarting modem; repeat schedules stopped." : "TX audio saved.");
+            if (restart && !_txHalted) StartManagedModem();
+        }
+        finally { _sending = false; SetActions(); }
+    }
+
     private void SetActions()
     {
         if (IsDisposed) return;
         _installJs8.Visible = _connectAllowed && !_js8Installed && _callsign.Length == 0;
         _installJs8.Enabled = _installerDownload is null;
-        bool available = !_sending && _client is not null && _callsign.Length != 0;
-        _stopTx.Enabled = _lab?.IsTransmitting == true || _client is not null && _callsign.Length != 0;
+        bool available = !_txHalted && !_sending && _client is not null && _callsign.Length != 0;
+        _stopTx.Enabled = !_haltInProgress && (_lab?.IsTransmitting == true || _modem.IsRunning || _client is not null);
+        _resumeModem.Visible = _txHalted;
+        _resumeModem.Enabled = !_haltInProgress && !_modem.IsRunning;
+        _lab?.SetTransmitInhibited(_txHalted);
+        _txAudio.Enabled = _settings.Station is not null && !_sending && !_txHalted && _activity.Text != "TX active";
+        _applyTxAudio.Enabled = _txAudio.Enabled && _settings.Station is { } audioStation &&
+            audioStation.TxAudioAttenuationDb != 45 - _txAudio.Value;
         _dial.Enabled = _settings.Station is not null && _activity.Text != "TX active" && !_sending;
         _dial.Text = _settings.Station is { } station ? $"Dial {station.DialHz / 1_000_000m:0.0000} MHz…" : "Dial…";
         bool inbox = _tabs.SelectedTab == _inbox;
@@ -1359,6 +1489,7 @@ internal sealed class HfJs8View : UserControl
             _heartbeatTimer.Dispose();
             _rowRefresh.Dispose();
             _alertPulse.Dispose();
+            _managedPttWatchdog.Dispose();
             _installerDownload?.Cancel();
             _lifetime?.Cancel();
         }

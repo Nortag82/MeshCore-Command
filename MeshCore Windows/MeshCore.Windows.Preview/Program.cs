@@ -1118,6 +1118,7 @@ internal sealed class PreviewWindow : Form
 
     private static async Task<bool> CheckJs8HfLinkAsync(HfJs8View view, string dataDirectory)
     {
+        if (!CheckLabPttLease()) return false;
         bool nativeDecoder = Js8PhyLab.Executable() is not null;
         if (Js8PhyLab.CleanExecutable() is not null)
         {
@@ -1161,8 +1162,9 @@ internal sealed class PreviewWindow : Form
         string profile = Path.Combine(dataDirectory, "synthetic-js8.ini");
         using (var settingsDialog = new HfJs8SettingsDialog(audioSettings))
         {
-            if (settingsDialog.Controls.Find("hfLinkTxAudioLevel", true).SingleOrDefault() is not TrackBar { Value: 21 } slider ||
-                slider.Parent?.Parent is not TableLayoutPanel table || table.GetRow(slider.Parent) != 0 ||
+            if (view.Controls.Find("hfLinkTxAudioLevel", true).SingleOrDefault() is not TrackBar ||
+                view.Controls.Find("hfLinkApplyTxAudio", true).SingleOrDefault() is not Button ||
+                settingsDialog.Controls.Find("hfLinkTxAudioLevel", true).Length != 0 ||
                 settingsDialog.Controls.Find("hfLinkBandPreset", true).SingleOrDefault() is not ComboBox bands ||
                 settingsDialog.Controls.Find("hfLinkSettingsDial", true).SingleOrDefault() is not NumericUpDown dial ||
                 bands.Items.Count != 12 || bands.SelectedIndex != 6 ||
@@ -1180,7 +1182,8 @@ internal sealed class PreviewWindow : Form
             if (bands.SelectedIndex != 4) return false;
         }
         Js8ManagedModem.WriteProfile(profile, audioSettings, 2442);
-        if (!File.ReadAllLines(profile).Contains("OutAttenuation=240")) return false;
+        var profileLines = File.ReadAllLines(profile);
+        if (!profileLines.Contains("OutAttenuation=240") || !profileLines.Contains("HoldPTT=false")) return false;
         using var heard = JsonDocument.Parse("""{"OFFSET":1039,"DIAL":14078000,"SNR":-17,"UTC":1769740328005,"FROM":"M0ABC","TO":"G1XYZ","CMD":" MSG","TEXT":"G1XYZ MSG HEARD ON BAND ♢"}""");
         using var snapshot = JsonDocument.Parse("""{"499":{"OFFSET":499,"DIAL":14078000,"SNR":-16,"UTC":1769740328000,"TEXT":"G2XYZ: @HB HEARTBEAT IO91 ♢"}}""");
         view.HandleApiMessage(new("RX.BAND_ACTIVITY", "", snapshot.RootElement));
@@ -1234,6 +1237,26 @@ internal sealed class PreviewWindow : Form
         }
         return separate && hearsBand && filtered && findsText && mapWorks && readsInbox && band.VirtualMode &&
             !broadcast.Visible && direct.Visible && direct.Text == "DIRECT DRAFT";
+    }
+
+    private static bool CheckLabPttLease()
+    {
+        var transitions = new List<bool>();
+        int portCloses = 0;
+        var lease = new Js8PttLease(asserted =>
+        {
+            transitions.Add(asserted);
+            if (!asserted) throw new IOException("Synthetic serial deassertion failure.");
+        }, () => portCloses++);
+        lease.Assert(CancellationToken.None);
+        lease.Release();
+        lease.Release();
+        try { lease.Assert(CancellationToken.None); }
+        catch (OperationCanceledException)
+        {
+            return transitions.SequenceEqual([true, false]) && portCloses == 1;
+        }
+        return false;
     }
 
     private async Task<bool> CheckJs8DeliveryAsync(HfJs8View view)
