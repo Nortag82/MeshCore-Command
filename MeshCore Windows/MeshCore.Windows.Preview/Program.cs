@@ -1078,7 +1078,7 @@ internal sealed class PreviewWindow : Form
                 var fixture = new HfLink(Path.Combine(directory, "hflink-native.sqlite3"));
                 fixture.SaveStation(new HfStation("M0ABC"));
                 const string device = "{0.0.0.00000000}.{01234567-89AB-CDEF-0123-456789ABCDEF}";
-                fixture.SaveJs8Settings(new(Station: new("M0ABC", "IO91", device, device, "VOX", "", .2m, 0, 1500, false)));
+                fixture.SaveJs8Settings(new(Station: new("M0ABC", "IO91", device, device, "VOX", "", .2m, 0, 1500, true)));
                 fixture.Queue("G1XYZ", "Example message from the local operator");
             }
             var map = _server is not null && _web.CoreWebView2 is { } core
@@ -1334,10 +1334,16 @@ internal sealed class PreviewWindow : Form
         var slot = DateTimeOffset.UtcNow;
         view.ReceiveNative(new(slot, [new("head", 1, 1500, -12, 0, "G4XYZ: M0ABC MSG ", "G4XYZ", "M0ABC")]), 0);
         view.ReceiveNative(new(slot.AddSeconds(15), [new("middle", 0, 1501, -12, 0, "HELLO 80 M TEST O")]), 0);
+        bool partialDidNotAck = view.PendingNativeAcknowledgements == 0;
         view.ReceiveNative(new(slot.AddSeconds(30), [new("last", 2, 1500, -12, 0, "U-")]), 0);
         bool decodedNative = fixture.Js8InboxMessages().Any(row => row.Incoming && row.From == "G4XYZ" && row.Text == "HELLO 80 M TEST");
+        bool acknowledgedWhileUnread = view.PendingNativeAcknowledgements == 1 &&
+            fixture.Js8Unread().Latest is { From: "G4XYZ", Unread: true };
+        view.ReceiveNative(new(slot.AddSeconds(45),
+            [new("invalid", 3, 1500, -12, 0, "G4XYZ: M0ABC MSG HELLO 80 M TEST BAD", "G4XYZ", "M0ABC")]), 0);
+        bool invalidDidNotAck = view.PendingNativeAcknowledgements == 1;
         await ReturnToRadioAsync();
-        return delivered && decodedNative;
+        return delivered && decodedNative && partialDidNotAck && acknowledgedWhileUnread && invalidDidNotAck;
     }
 
     private async Task<bool> CheckHfUnreadAlertsAsync(HfJs8View view)

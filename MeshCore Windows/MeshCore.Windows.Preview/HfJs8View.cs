@@ -115,6 +115,7 @@ internal sealed partial class HfJs8View : UserControl
         _broadcastDraft.Text = drafts.Broadcast;
         string? phy = Js8PhyLab.Executable();
         _connectAllowed = connectAllowed;
+        _nativeAckTimer.Tick += async (_, _) => await SendPendingNativeAcknowledgementAsync();
         _received = received;
         _unreadChanged = unreadChanged;
         _contactMap = contactMap;
@@ -574,7 +575,7 @@ internal sealed partial class HfJs8View : UserControl
         }
     }
 
-    internal void HandleApiMessage(Js8ApiMessage data)
+    internal void HandleApiMessage(Js8ApiMessage data, bool acknowledgeNative = false)
     {
         if (data.Type == "STATION.CALLSIGN")
         {
@@ -654,7 +655,11 @@ internal sealed partial class HfJs8View : UserControl
                     SetStatus($"Sent and Received · ACK from {incoming.From}");
                 }
             }
-            else StoreReceived(incoming, notify: true);
+            else if (StoreReceived(incoming, notify: true) && acknowledgeNative &&
+                incoming.Command == "MSG" && incoming.To == _callsign &&
+                _settings.Station is { AutoReply: true } station &&
+                Js8CallClient.Number(data.Params, "OFFSET") is int offset)
+                QueueNativeAcknowledgement(incoming.From, station, offset);
         }
         else if (data.Type == "INBOX.MESSAGES" && data.Params.ValueKind == JsonValueKind.Object &&
             data.Params.TryGetProperty("MESSAGES", out var messages) && messages.ValueKind == JsonValueKind.Array)
@@ -1105,7 +1110,7 @@ internal sealed partial class HfJs8View : UserControl
 
     private async Task SetDialAsync()
     {
-        if (_settings.Station is not { } station || _sending || _activity.Text == "TX active") return;
+        if (_settings.Station is not { } station || _sending || _nativeTx is not null || _activity.Text == "TX active") return;
         if (_broadcastTimer.Enabled || _heartbeatTimer.Enabled)
         {
             StopSchedules();
@@ -1121,7 +1126,8 @@ internal sealed partial class HfJs8View : UserControl
         dialog.AcceptButton = save;
         dialog.CancelButton = cancel;
         HfLinkTheme.Apply(dialog);
-        if (dialog.ShowDialog(this) != DialogResult.OK || _activity.Text == "TX active") return;
+        if (dialog.ShowDialog(this) != DialogResult.OK || _nativeTx is not null || _activity.Text == "TX active") return;
+        ClearNativeAcknowledgements();
         int hz = (int)(frequency.Value * 1_000_000);
         var changed = _settings with { Station = station with { DialHz = hz } };
         _store.SaveJs8Settings(changed);
@@ -1456,6 +1462,7 @@ internal sealed partial class HfJs8View : UserControl
             _rowRefresh.Dispose();
             _alertPulse.Dispose();
             _managedPttWatchdog.Dispose();
+            _nativeAckTimer.Dispose();
             _nativeTxStop?.Cancel();
             _nativeRxStop?.Cancel();
             _installerDownload?.Cancel();

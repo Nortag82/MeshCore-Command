@@ -11,6 +11,10 @@ internal sealed partial class HfJs8View
     private CancellationTokenSource? _nativeRxStop, _nativeTxStop;
     private Task? _nativeRx, _nativeTx;
     private readonly List<NativeMessage> _nativeMessages = [];
+    private readonly Queue<NativeAcknowledgement> _nativeAcknowledgements = new();
+    private readonly System.Windows.Forms.Timer _nativeAckTimer = new() { Interval = 250 };
+    private sealed record NativeAcknowledgement(string From, string To, int Dial, int Offset, int Speed, DateTimeOffset Expires);
+    internal int PendingNativeAcknowledgements => _nativeAcknowledgements.Count;
     private sealed class NativeMessage(int offset, DateTimeOffset slot, string header)
     {
         internal int Offset { get; } = offset;
@@ -81,6 +85,7 @@ internal sealed partial class HfJs8View
             _callsign = "";
             _activity.Text = "";
             if (!IsDisposed) ShowRxPeak(null);
+            ClearNativeAcknowledgements();
             StopSchedules();
             if (!IsDisposed && !Disposing && IsHandleCreated) BeginInvoke(() => SetActions());
         }
@@ -88,6 +93,7 @@ internal sealed partial class HfJs8View
 
     private async Task StopNativeModemAsync()
     {
+        ClearNativeAcknowledgements();
         await CancelNativeTransmitAsync();
         if (_nativeRxStop is null) return;
         await _nativeRxStop.CancelAsync();
@@ -224,18 +230,51 @@ internal sealed partial class HfJs8View
         string envelope = string.Join(" ", new[] { to, command, body }.Where(value => value.Length > 0));
         var fields = JsonSerializer.SerializeToElement(new { FROM = from, TO = to, CMD = command, TEXT = envelope,
             UTC = time.ToUnixTimeMilliseconds(), DIAL = dial, OFFSET = offset, SNR = snr });
-        HandleApiMessage(new("RX.DIRECTED", $"{from}: {envelope} ♢", fields));
-        if (command == "MSG" && to == _callsign && from != _callsign &&
-            _settings.Station?.AutoReply == true && CanSendNative)
-            _ = SendNativeAutomaticAsync($"{from} ACK");
+        HandleApiMessage(new("RX.DIRECTED", $"{from}: {envelope} ♢", fields), acknowledgeNative: true);
     }
 
-    private async Task SendNativeAutomaticAsync(string command)
+    private void QueueNativeAcknowledgement(string from, Js8StationSettings station, int offset)
+    {
+        if (_txHalted || _nativeAcknowledgements.Count >= 8) return;
+        var expires = DateTimeOffset.UtcNow.AddSeconds(2 * new Js8ReceiveSlots(station.Speed).PeriodSeconds);
+        _nativeAcknowledgements.Enqueue(new(from, station.Callsign, station.DialHz, offset, station.Speed, expires));
+        SetStatus($"Message received from {from}. ACK queued.");
+        if (_connectAllowed) _nativeAckTimer.Start();
+    }
+
+    private void ClearNativeAcknowledgements()
+    {
+        _nativeAcknowledgements.Clear();
+        if (!IsDisposed) _nativeAckTimer.Stop();
+    }
+
+    private async Task SendPendingNativeAcknowledgementAsync()
+    {
+        while (_nativeAcknowledgements.TryPeek(out var pending) &&
+            (pending.Expires <= DateTimeOffset.UtcNow ||
+             _settings.Station is not { AutoReply: true } station ||
+             pending.Dial != station.DialHz || pending.Speed != station.Speed || pending.To != station.Callsign))
+            _nativeAcknowledgements.Dequeue();
+        if (!_nativeAcknowledgements.TryPeek(out var acknowledgement))
+        {
+            _nativeAckTimer.Stop();
+            return;
+        }
+        if (!CanSendNative) return;
+
+        _nativeAcknowledgements.Dequeue();
+        if (_nativeAcknowledgements.Count == 0) _nativeAckTimer.Stop();
+        await SendNativeAutomaticAsync($"{acknowledgement.From} ACK", acknowledgement.Offset);
+    }
+
+    private async Task SendNativeAutomaticAsync(string command, int? replyOffset = null)
     {
         try
         {
             var (station, executable) = PrepareNativeTransmit();
+            if (replyOffset is >= 100 and <= 3500) station = station with { Offset = replyOffset.Value };
             await SendNativeAsync(command, station, executable);
+            if (replyOffset.HasValue && !_txHalted) SetStatus("ACK transmitted. Receiving.");
         }
         catch (Exception error) when (error is IOException or OperationCanceledException or InvalidOperationException or
             ArgumentException or TimeoutException or UnauthorizedAccessException or Win32Exception or
