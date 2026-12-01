@@ -14,7 +14,7 @@ internal sealed partial class HfJs8View : UserControl
     private readonly HfLink _store;
     private readonly Js8ManagedModem _modem = new();
     private readonly HfWaterfallView _waterfall = new();
-    private const int WaterfallHeight = 184;
+    private const int WaterfallHeight = 205;
     private readonly RowStyle _waterfallRow = new(SizeType.Absolute, WaterfallHeight);
     private readonly bool _connectAllowed;
     private readonly Js8PhyLab? _lab;
@@ -196,6 +196,8 @@ internal sealed partial class HfJs8View : UserControl
         toolbar.Controls.Add(_repeatStatus);
         layout.Controls.Add(toolbar, 0, 0);
         layout.Controls.Add(_status, 0, 1);
+        _autoRxAudio = Button("Auto RX level", AutoRxAudioAsync);
+        _autoRxAudio.Name = "hfLinkAutoRxAudio";
         var waterfallArea = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
         waterfallArea.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         waterfallArea.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -474,6 +476,7 @@ internal sealed partial class HfJs8View : UserControl
         _audioControls.Visible = _showWaterfall;
         _waterfallRow.Height = _showWaterfall ? WaterfallHeight : 0;
         _waterfallToggle.Text = _showWaterfall ? "Hide waterfall" : "Show waterfall";
+        SetAutoRxAction();
         if (!_showWaterfall || !Visible)
         {
             StopWaterfall();
@@ -490,6 +493,7 @@ internal sealed partial class HfJs8View : UserControl
 
     private void StopWaterfall()
     {
+        _rxCalibration = null;
         _waterfall.Stop();
         _waterfallStarted = false;
     }
@@ -989,6 +993,8 @@ internal sealed partial class HfJs8View : UserControl
             SetActions();
             SetStatus("Scheduled transmissions stopped while editing station settings.");
         }
+        _rxCalibration = null;
+        SetAutoRxAction();
         using var dialog = new HfJs8SettingsDialog(_settings,
             _store.Messages(1, LegacyFormats).Count > 0 ? ShowLegacyHistory : null);
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
@@ -1259,6 +1265,7 @@ internal sealed partial class HfJs8View : UserControl
         _resumeModem.Enabled = !_haltInProgress && !_modem.IsRunning;
         _lab?.SetTransmitInhibited(_txHalted || _nativeTx is not null || _sending);
         _txAudio.Enabled = _settings.Station is not null && !_sending && _nativeTx is null && _lab?.IsTransmitting != true;
+        SetAutoRxAction();
         _dial.Enabled = _settings.Station is not null && _activity.Text != "TX active" && !_sending;
         _dial.Text = _settings.Station is { } station ? $"Dial {station.DialHz / 1_000_000m:0.0000} MHz…" : "Dial…";
         bool inbox = _tabs.SelectedTab == _inbox;

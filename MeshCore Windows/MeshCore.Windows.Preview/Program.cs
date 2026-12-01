@@ -1166,6 +1166,7 @@ internal sealed class PreviewWindow : Form
             if (view.Controls.Find("hfLinkTxAudioLevel", true).SingleOrDefault() is not TrackBar ||
                 view.Controls.Find("hfLinkApplyTxAudio", true).Length != 0 ||
                 view.Controls.Find("hfLinkRxAudioLevel", true).SingleOrDefault() is not TrackBar { Enabled: false } ||
+                view.Controls.Find("hfLinkAutoRxAudio", true).SingleOrDefault() is not Button { Enabled: false } ||
                 settingsDialog.Controls.Find("hfLinkTxAudioLevel", true).Length != 0 ||
                 settingsDialog.Controls.Find("hfLinkBandPreset", true).SingleOrDefault() is not ComboBox bands ||
                 settingsDialog.Controls.Find("hfLinkSettingsDial", true).SingleOrDefault() is not NumericUpDown dial ||

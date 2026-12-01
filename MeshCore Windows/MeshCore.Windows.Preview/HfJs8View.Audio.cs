@@ -20,6 +20,7 @@ internal sealed partial class HfJs8View
     private readonly Label _txAudioValue = new() { AutoSize = true };
     private readonly Label _rxAudioValue = new() { AutoSize = true, Text = "Radio input level" };
     private readonly Label _rxPeakValue = new() { AutoSize = true, Text = "RX peak —" };
+    private readonly Button _autoRxAudio;
     private readonly ProgressBar _rxPeakMeter = new()
     {
         AccessibleName = "Receive audio peak", Maximum = 60, Width = 180, Height = 9
@@ -31,13 +32,23 @@ internal sealed partial class HfJs8View
     };
     private bool _loadingAudioLevels;
     private long _rxClipUntil;
+    private List<double>? _rxCalibration;
+
+    private bool CanAutoRx => _rxAudio.Enabled && NativeReady && _showWaterfall && !_leaving &&
+        !_txHalted && !_sending && _nativeTx is null && _lab?.IsTransmitting != true;
 
     private Control CreateAudioControls()
     {
         RestoreTxAudioLevel();
         _txAudio.ValueChanged += (_, _) => SaveTxAudioLevel();
-        _rxAudio.ValueChanged += (_, _) => UpdateRxAudioLevel(write: true);
-        _audioControls.Controls.AddRange([_txAudioValue, _txAudio, _rxAudioValue, _rxAudio, _rxPeakValue, _rxPeakMeter]);
+        _rxAudio.ValueChanged += (_, _) =>
+        {
+            if (_loadingAudioLevels) return;
+            _rxCalibration = null;
+            UpdateRxAudioLevel(write: true);
+            SetAutoRxAction();
+        };
+        _audioControls.Controls.AddRange([_txAudioValue, _txAudio, _rxAudioValue, _rxAudio, _rxPeakValue, _rxPeakMeter, _autoRxAudio]);
         return _audioControls;
     }
 
@@ -116,10 +127,66 @@ internal sealed partial class HfJs8View
             _rxClipUntil = 0;
             return;
         }
+        _rxCalibration?.Add(peak);
         _rxPeakMeter.Value = Math.Clamp((int)Math.Round(peak) + 60, 0, 60);
         long now = Environment.TickCount64;
         if (peak >= -1) _rxClipUntil = now + 2000;
         string level = peak < -60 ? "below −60" : $"{Math.Min(peak, 0):0}";
         _rxPeakValue.Text = now < _rxClipUntil ? $"RX peak {level} dBFS · near clip" : $"RX peak {level} dBFS";
+    }
+
+    private void SetAutoRxAction()
+    {
+        if (!CanAutoRx) _rxCalibration = null;
+        _autoRxAudio.Enabled = CanAutoRx && _rxCalibration is null;
+        _autoRxAudio.Text = _rxCalibration is null ? "Auto RX level" : "Measuring RX…";
+    }
+
+    private async Task AutoRxAudioAsync()
+    {
+        if (!CanAutoRx || _rxCalibration is not null || _settings.Station is not { } station) return;
+        var peaks = new List<double>();
+        _rxCalibration = peaks;
+        SetAutoRxAction();
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(5));
+            if (IsDisposed || !ReferenceEquals(_rxCalibration, peaks) || !CanAutoRx) return;
+            double peak = peaks.Count >= 10 ? peaks.Max() : double.NegativeInfinity;
+            if (peak < -55)
+            {
+                SetStatus("RX audio is too quiet to measure. Check the input and run Auto RX again while receiving a signal.");
+                return;
+            }
+            if (peak is >= -22 and <= -6)
+            {
+                SetStatus($"RX peak {peak:0} dBFS. Input level looks good.");
+                return;
+            }
+
+            using var devices = new MMDeviceEnumerator();
+            using var input = devices.GetDevice(station.Input);
+            if (input.DataFlow != DataFlow.Capture || input.State != DeviceState.Active)
+                throw new InvalidOperationException("The selected radio input is unavailable.");
+            var volume = input.AudioEndpointVolume;
+            var range = volume.VolumeRange;
+            float oldLevel = volume.MasterVolumeLevel;
+            float newLevel = Math.Clamp(oldLevel + (float)Math.Clamp(-12 - peak, -12, 6),
+                range.MinDecibels, range.MaxDecibels);
+            if (Math.Abs(newLevel - oldLevel) >= 0.1f) volume.MasterVolumeLevel = newLevel;
+            float actualChange = volume.MasterVolumeLevel - oldLevel;
+            ReadRxAudioLevel();
+            if (Math.Abs(actualChange) < 0.1f)
+            {
+                SetStatus("Windows input gain is at its adjustment limit. Adjust the radio’s audio output and run Auto RX again.");
+                return;
+            }
+            SetStatus($"Windows RX input gain changed by {actualChange:+0.0;-0.0} dB. Watch RX peak on the next signal.");
+        }
+        finally
+        {
+            if (ReferenceEquals(_rxCalibration, peaks)) _rxCalibration = null;
+            if (!IsDisposed) SetAutoRxAction();
+        }
     }
 }

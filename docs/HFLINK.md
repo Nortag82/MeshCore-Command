@@ -34,6 +34,8 @@ The **TX audio** slider next to the waterfall saves as you adjust it. The bundle
 
 The **Windows input level** slider adjusts the selected radio capture device for Windows, including other apps that use that device. Watch the **RX peak** meter while receiving. If it repeatedly shows **near clip**, reduce the input level or the radio’s audio output. The meter shows peak audio in dBFS.
 
+Click **Auto RX level** during a normal received signal. HFLink samples five seconds of audio and makes one bounded adjustment to the Windows input gain. Run it again if the level still needs work. If the input is silent or too quiet to measure, HFLink leaves the gain alone. **Auto RX level** does not key the radio. Set TX audio separately using the radio’s ALC meter.
+
 ## Dial frequency
 
 In **HFLink → Settings**, choose a **JS8Call band** to fill in its standard USB dial frequency. **Dial frequency (MHz)** also accepts a custom value. Use **Dial…** on the toolbar to set the displayed dial frequency, then tune the radio to the same frequency in USB.
