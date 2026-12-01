@@ -149,6 +149,11 @@ internal sealed class Js8PhyLab : UserControl
         if (_station is { } station) _station = station with { DialHz = hz };
     }
 
+    internal void SetTxAudioAttenuation(int attenuation)
+    {
+        if (_station is { } station) _station = station with { TxAudioAttenuationDb = attenuation };
+    }
+
     internal Task StopAsync()
     {
         _stop?.Cancel();

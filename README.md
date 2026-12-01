@@ -1,6 +1,6 @@
 # MeshCore Command
 
-> **Windows release 2.0.63** saves HFLink history and drafts, adds dial frequency controls, and maps contacts with reported Maidenhead locators. [Setup guide](docs/HFLINK.md)
+> **Windows release 2.0.78** bundles the gfsk8 modem for HFLink and adds TX and RX audio controls beside the waterfall. [Setup guide](docs/HFLINK.md)
 
 A Windows companion for MeshCore radios, with Wi-Fi, Bluetooth and USB connections, messaging, repeater monitoring, terrain planning and a shared situation map. An experimental Android Bluetooth companion is also included.
 
@@ -28,11 +28,11 @@ Features depend on radio firmware, connectivity and node permissions. Terrain vi
 
 ## HFLink
 
-MeshCore Command starts and configures the JS8Call modem from HFLink. **Inbox** supports directed messages and relay retrieval. **Contacts** lists stations heard by JS8Call and maps reported Maidenhead locators using Command's offline map. **Broadcast** opens a public draft addressed to `@ALLCALL` or a group you choose. **Band activity** shows other decoded traffic, including heartbeats and conversations between other stations. Other stations can use regular JS8Call.
+HFLink starts the bundled gfsk8 modem inside MeshCore Command. It exchanges standard JS8 messages with stations running JS8Call. **Inbox** supports directed messages and relay retrieval. **Contacts** lists heard stations and maps their reported Maidenhead locators. **Broadcast** opens a public draft addressed to `@ALLCALL` or a group you choose. **Chat** shows public messages and other decoded traffic.
 
-Open **HFLink** once to start listening. **Back to radio** keeps HFLink connected while you work with MeshCore. Choose radio audio, PTT, JS8 speed and the transmit offset in HFLink Settings. The receive waterfall uses the selected radio input. Earlier messages remain available in **Earlier HFLink history**.
+Open **HFLink** to start listening. **Back to radio** keeps HFLink listening while you work with MeshCore. Choose radio audio, PTT, JS8 speed and transmit offset in HFLink Settings. Next to the waterfall, adjust the TX drive or Windows input level and watch the RX peak meter for clipping.
 
-[JS8Call setup and relay guide](docs/HFLINK.md) · [HFLink guide for Windows 2.0.59](https://github.com/Nortag82/MeshCore-Command/blob/v2.0.59/docs/HFLINK.md)
+[HFLink setup and relay guide](docs/HFLINK.md) · [HFLink guide for Windows 2.0.59](https://github.com/Nortag82/MeshCore-Command/blob/v2.0.59/docs/HFLINK.md)
 
 The [JS8-R Windows receive preview](https://github.com/Nortag82/MeshCore-Command/releases/tag/v2.0.64-js8-r.1) bundles the headless decoder for **HFLink → HF Lab**. See the [JS8-R development notes](docs/js8-r/ARCHITECTURE.md) for the remaining modem and protocol work.
 
@@ -46,7 +46,7 @@ There are tradeoffs. Packet routing information and traffic patterns remain obse
 
 ## Download for Windows
 
-Download the [version 2.0.63 Windows installer](https://github.com/Nortag82/MeshCore-Command/releases/tag/v2.0.63) or update from **Settings** in the native app. The legacy Python updater can offer the [2.0.43 migration release](https://github.com/Nortag82/MeshCore-Command/releases/tag/v2.0.43). Back up important data first and see the [Windows quick start](docs/NATIVE-TEST-QUICKSTART.md) and [upgrade notes](MeshCore%20Windows/LEGACY-UPGRADE.md). The Python and native apps keep separate profiles. Setup checks for WebView2 and offers to install it from Microsoft if needed. The installer and bundled firmware are unsigned. Use the exact board option and back up radio data before flashing.
+Download the [version 2.0.78 Windows installer](https://github.com/Nortag82/MeshCore-Command/releases/tag/v2.0.78) or update from **Settings** in the native app. The legacy Python updater can offer the [2.0.43 migration release](https://github.com/Nortag82/MeshCore-Command/releases/tag/v2.0.43). Back up important data first and see the [Windows quick start](docs/NATIVE-TEST-QUICKSTART.md) and [upgrade notes](MeshCore%20Windows/LEGACY-UPGRADE.md). The Python and native apps keep separate profiles. Setup checks for WebView2 and offers to install it from Microsoft if needed. The installer and bundled firmware are unsigned. Use the exact board option and back up radio data before flashing.
 
 ## Android test app
 

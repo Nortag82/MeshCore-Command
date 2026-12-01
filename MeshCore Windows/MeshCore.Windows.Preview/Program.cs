@@ -1118,7 +1118,8 @@ internal sealed class PreviewWindow : Form
 
     private static async Task<bool> CheckJs8HfLinkAsync(HfJs8View view, string dataDirectory)
     {
-        if (!CheckLabPttLease()) return false;
+        if (!CheckLabPttLease() || !HfJs8View.ValidNativeChecksum("HELLO 80 M TEST", "OU-") ||
+            HfJs8View.ValidNativeChecksum("HELLO 80 M TES", "OU-")) return false;
         bool nativeDecoder = Js8PhyLab.Executable() is not null;
         if (Js8PhyLab.CleanExecutable() is not null)
         {
@@ -1163,7 +1164,8 @@ internal sealed class PreviewWindow : Form
         using (var settingsDialog = new HfJs8SettingsDialog(audioSettings))
         {
             if (view.Controls.Find("hfLinkTxAudioLevel", true).SingleOrDefault() is not TrackBar ||
-                view.Controls.Find("hfLinkApplyTxAudio", true).SingleOrDefault() is not Button ||
+                view.Controls.Find("hfLinkApplyTxAudio", true).Length != 0 ||
+                view.Controls.Find("hfLinkRxAudioLevel", true).SingleOrDefault() is not TrackBar { Enabled: false } ||
                 settingsDialog.Controls.Find("hfLinkTxAudioLevel", true).Length != 0 ||
                 settingsDialog.Controls.Find("hfLinkBandPreset", true).SingleOrDefault() is not ComboBox bands ||
                 settingsDialog.Controls.Find("hfLinkSettingsDial", true).SingleOrDefault() is not NumericUpDown dial ||
@@ -1181,6 +1183,18 @@ internal sealed class PreviewWindow : Form
             dial.Value = 7.078m;
             if (bands.SelectedIndex != 4) return false;
         }
+        var audioStore = new HfLink(Path.Combine(dataDirectory, "hflink-native.sqlite3"));
+        var originalSettings = audioStore.Js8Settings();
+        audioStore.SaveJs8Settings(audioSettings);
+        try
+        {
+            using var audioView = new HfJs8View(dataDirectory, connectAllowed: false, () => Task.CompletedTask, _ => { });
+            if (audioView.Controls.Find("hfLinkTxAudioLevel", true).SingleOrDefault() is not TrackBar { Value: 21 } output)
+                return false;
+            output.Value = 15;
+            if (audioStore.Js8Settings().Station?.TxAudioAttenuationDb != 30) return false;
+        }
+        finally { audioStore.SaveJs8Settings(originalSettings); }
         Js8ManagedModem.WriteProfile(profile, audioSettings, 2442);
         var profileLines = File.ReadAllLines(profile);
         if (!profileLines.Contains("OutAttenuation=240") || !profileLines.Contains("HoldPTT=false")) return false;
@@ -1291,8 +1305,13 @@ internal sealed class PreviewWindow : Form
         var after = FindMessage();
         bool delivered = after?.Cells[3].Value as string == "Sent and Received" &&
             after.Cells[resend.Index].Value as string == "" && fixture.Js8Unread().Count == 0;
+        var slot = DateTimeOffset.UtcNow;
+        view.ReceiveNative(new(slot, [new("head", 1, 1500, -12, 0, "G4XYZ: M0ABC MSG ", "G4XYZ", "M0ABC")]), 0);
+        view.ReceiveNative(new(slot.AddSeconds(15), [new("middle", 0, 1501, -12, 0, "HELLO 80 M TEST O")]), 0);
+        view.ReceiveNative(new(slot.AddSeconds(30), [new("last", 2, 1500, -12, 0, "U-")]), 0);
+        bool decodedNative = fixture.Js8InboxMessages().Any(row => row.Incoming && row.From == "G4XYZ" && row.Text == "HELLO 80 M TEST");
         await ReturnToRadioAsync();
-        return delivered;
+        return delivered && decodedNative;
     }
 
     private async Task<bool> CheckHfUnreadAlertsAsync(HfJs8View view)

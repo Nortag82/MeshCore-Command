@@ -76,7 +76,7 @@ internal sealed class HfJs8SettingsDialog : Form
 
         var group = new TextBox { Text = settings.PublicGroup, MaxLength = 9 };
         var relay = new TextBox { Text = settings.Relay, MaxLength = 15 };
-        var auto = new CheckBox { Text = "Allow JS8Call to transmit automatic replies", AutoSize = true, Checked = station?.AutoReply ?? false };
+        var auto = new CheckBox { Text = "Allow HFLink to acknowledge incoming messages", AutoSize = true, Checked = station?.AutoReply ?? false };
         var repeatText = new TextBox { Text = settings.BroadcastSchedule?.Text ?? "", MaxLength = 180 };
         var repeatMinutes = new NumericUpDown { Minimum = 1, Maximum = 360, Value = settings.BroadcastSchedule?.Minutes ?? 15 };
         var heartbeatMinutes = new NumericUpDown { Minimum = 1, Maximum = 360, Value = settings.HeartbeatMinutes };
@@ -96,7 +96,7 @@ internal sealed class HfJs8SettingsDialog : Form
             control.AccessibleName = caption;
             layout.Controls.Add(control, 1, row);
         }
-        var note = new Label { Text = "Leave CAT port blank for manual tuning. Set USB mode on the radio.\nStart repeating broadcasts from Chat. Heartbeat controls are on the HFLink toolbar.", AutoSize = true, Margin = new Padding(3, 8, 3, 4) };
+        var note = new Label { Text = "Set frequency and USB mode on the radio. The gfsk8 modem uses VOX, RTS or DTR for TX.\nStart repeating broadcasts from Chat. Heartbeat controls are on the HFLink toolbar.", AutoSize = true, Margin = new Padding(3, 8, 3, 4) };
         layout.Controls.Add(note);
         layout.SetColumnSpan(note, 2);
         var save = new HfLinkTheme.ActionButton { Text = "Save and start modem", AutoSize = true, Primary = true };

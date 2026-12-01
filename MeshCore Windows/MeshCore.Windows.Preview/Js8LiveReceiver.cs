@@ -39,6 +39,7 @@ internal static class Js8LiveReceiver
         float[] output = [];
         short[] pcm = [];
         long lastLevel = Stopwatch.GetTimestamp();
+        float windowPeak = 0;
         capture.DataAvailable += (_, audio) =>
         {
             if (stop.IsCancellationRequested) return;
@@ -47,16 +48,16 @@ internal static class Js8LiveReceiver
             if (frames == 0) return;
             var start = observed.AddSeconds(-frames / (double)format.SampleRate - resampler.GetCurrentLatency());
             int inputCount = resampler.ResamplePrepare(frames, 1, out var input, out int inputOffset);
-            float peak = 0;
             for (int index = 0; index < inputCount; index++)
             {
                 float sample = HfWaterfallSpectrum.ReadMonoFrame(audio.Buffer.AsSpan(index * format.BlockAlign), format);
                 input[inputOffset + index] = sample;
-                peak = Math.Max(peak, Math.Abs(sample));
+                windowPeak = Math.Max(windowPeak, Math.Abs(sample));
             }
             if (Stopwatch.GetElapsedTime(lastLevel) >= TimeSpan.FromMilliseconds(200))
             {
-                level.Report(20 * Math.Log10(Math.Max(peak, 0.00001f)));
+                level.Report(20 * Math.Log10(Math.Max(windowPeak, 0.00001f)));
+                windowPeak = 0;
                 lastLevel = Stopwatch.GetTimestamp();
             }
             int capacity = (int)Math.Ceiling(frames * (double)Js8ReceiveSlots.SampleRate / format.SampleRate) + 128;

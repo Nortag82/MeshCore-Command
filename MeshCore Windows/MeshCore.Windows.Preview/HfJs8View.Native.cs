@@ -1,0 +1,251 @@
+using System.ComponentModel;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using MeshCore.Windows.Core;
+
+namespace MeshCore.Windows.Preview;
+
+internal sealed partial class HfJs8View
+{
+    private CancellationTokenSource? _nativeRxStop, _nativeTxStop;
+    private Task? _nativeRx, _nativeTx;
+    private readonly List<NativeMessage> _nativeMessages = [];
+    private sealed class NativeMessage(int offset, DateTimeOffset slot, string header)
+    {
+        internal int Offset { get; } = offset;
+        internal DateTimeOffset Slot { get; set; } = slot;
+        internal StringBuilder Text { get; } = new(header);
+    }
+
+    private bool NativeReady => _nativeRx is { IsCompleted: false } && _callsign.Length > 0;
+    private bool CanSendNative => NativeReady && !_txHalted && !_sending && _nativeTx is null &&
+        _lab?.IsTransmitting != true && Js8LabTransmitter.SupportsPtt(_settings.Station);
+
+    private void StartNativeModem()
+    {
+        if (!_connectAllowed || _txHalted || _nativeRx is { IsCompleted: false }) return;
+        if (Js8PhyLab.CleanExecutable() is not { } executable)
+        {
+            SetStatus("The bundled gfsk8 modem is missing. Reinstall MeshCore Command.");
+            return;
+        }
+        if (_settings.Station is not { } station)
+        {
+            SetStatus("Open Settings to configure your HF station.");
+            return;
+        }
+        _nativeRxStop?.Dispose();
+        _nativeRxStop = new CancellationTokenSource();
+        _nativeMessages.Clear();
+        _nativeRx = RunNativeReceiveAsync(executable, station, _nativeRxStop.Token);
+    }
+
+    private async Task RunNativeReceiveAsync(string executable, Js8StationSettings station, CancellationToken stop)
+    {
+        var status = new Progress<string>(message =>
+        {
+            if (stop.IsCancellationRequested || IsDisposed) return;
+            _callsign = station.Callsign;
+            if (_nativeTx is null && _lab?.IsTransmitting != true)
+            {
+                _activity.Text = "RX";
+                SetStatus(message);
+            }
+            SetActions();
+        });
+        var decoded = new Progress<Js8LiveResult>(batch =>
+        {
+            if (stop.IsCancellationRequested || IsDisposed || _nativeTx is not null || _lab?.IsTransmitting == true) return;
+            try { ReceiveNative(batch, station.Speed); }
+            catch (Microsoft.Data.Sqlite.SqliteException error) { SetStatus(error.Message); }
+        });
+        var level = new Progress<double>(peak =>
+        {
+            if (stop.IsCancellationRequested || IsDisposed || _leaving || !_showWaterfall) return;
+            ShowRxPeak(_nativeTx is null && _lab?.IsTransmitting != true ? peak : null);
+        });
+        try
+        {
+            await Task.Run(() => Js8LiveReceiver.RunAsync(executable, station.Input, station.Speed, station.Offset,
+                status, level, decoded, stop, useClean: true), stop);
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        catch (Exception error) when (error is IOException or InvalidDataException or InvalidOperationException or ArgumentException or
+            UnauthorizedAccessException or Win32Exception or System.Runtime.InteropServices.COMException or JsonException)
+        {
+            SetStatus($"gfsk8 receive stopped. {error.Message}");
+        }
+        finally
+        {
+            _callsign = "";
+            _activity.Text = "";
+            if (!IsDisposed) ShowRxPeak(null);
+            StopSchedules();
+            if (!IsDisposed && !Disposing && IsHandleCreated) BeginInvoke(() => SetActions());
+        }
+    }
+
+    private async Task StopNativeModemAsync()
+    {
+        await CancelNativeTransmitAsync();
+        if (_nativeRxStop is null) return;
+        await _nativeRxStop.CancelAsync();
+        if (_nativeRx is not null) await _nativeRx;
+        _nativeRxStop.Dispose();
+        _nativeRxStop = null;
+        _nativeRx = null;
+    }
+
+    private async Task CancelNativeTransmitAsync()
+    {
+        _nativeTxStop?.Cancel();
+        if (_nativeTx is not null)
+        {
+            try { await _nativeTx; }
+            catch (Exception error) when (error is OperationCanceledException or IOException or InvalidOperationException or
+                ArgumentException or TimeoutException or UnauthorizedAccessException or Win32Exception or
+                System.Runtime.InteropServices.COMException or JsonException) { }
+        }
+    }
+
+    private async Task SendNativeAsync(string command)
+    {
+        if (!NativeReady || _txHalted || _nativeTx is not null || _lab?.IsTransmitting == true ||
+            _settings.Station is not { } station || Js8PhyLab.CleanExecutable() is not { } executable)
+            throw new InvalidOperationException("The gfsk8 modem is busy or unavailable.");
+        var external = System.Diagnostics.Process.GetProcessesByName("JS8Call");
+        try
+        {
+            if (external.Length > 0) throw new InvalidOperationException("Close JS8Call before transmitting from HFLink.");
+        }
+        finally { foreach (var process in external) process.Dispose(); }
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(_nativeRxStop!.Token);
+        _nativeTxStop = stop;
+        _nativeTx = PlayNativeAsync(executable, station, command, stop.Token);
+        SetActions();
+        try { await _nativeTx; }
+        finally
+        {
+            _nativeTx = null;
+            _nativeTxStop = null;
+            if (!IsDisposed)
+            {
+                _activity.Text = NativeReady && !_txHalted ? "RX" : "";
+                SetActions();
+            }
+        }
+    }
+
+    private async Task PlayNativeAsync(string executable, Js8StationSettings station, string command, CancellationToken stop)
+    {
+        var directory = Directory.CreateTempSubdirectory("mcc-native-js8-");
+        string wav = Path.Combine(directory.FullName, "tx.wav");
+        try
+        {
+            int frames;
+            await using (var modem = await Js8PhyClient.OpenAsync(executable, stop, useClean: true))
+                frames = await modem.EncodeMessageAsync(wav, station.Speed, station.Offset, station.Callsign, station.Grid, command, stop);
+            _activity.Text = "TX active";
+            await Js8LabTransmitter.PlayAsync(station, wav, station.Speed, frames, SetStatus, stop);
+        }
+        finally
+        {
+            File.Delete(wav);
+            directory.Delete();
+        }
+    }
+
+    internal void ReceiveNative(Js8LiveResult batch, int mode)
+    {
+        var period = TimeSpan.FromSeconds(new Js8ReceiveSlots(mode).PeriodSeconds);
+        _nativeMessages.RemoveAll(message => batch.Start - message.Slot > period);
+        int dial = _settings.Station!.DialHz;
+        bool chatChanged = false;
+        foreach (var frame in batch.Frames.Where(frame => !frame.LowConfidence))
+        {
+            int offset = (int)Math.Round(frame.OffsetHz);
+            if (Js8CallClient.TryCall(frame.From, out string heard) && heard != _callsign)
+            {
+                var grid = Regex.Match(frame.Text, @"\bHEARTBEAT\s+([A-R]{2}\d{2})\b").Groups[1].Value;
+                _snr[heard] = frame.Snr;
+                _store.HearJs8Stations([new(heard, batch.Start, HfMessageFormat.Js8Direct, false, grid)]);
+                MarkRowsDirty(_contacts);
+            }
+            if (frame.Text.Length == 0) continue;
+            chatChanged |= _store.SaveJs8BandDecode(new(batch.Start, dial, offset, frame.Snr, frame.Text, frame.Type, mode));
+            if ((frame.Type & 1) != 0 && frame.From.Length != 0)
+            {
+                _nativeMessages.RemoveAll(message => Math.Abs(message.Offset - offset) <= 8);
+                _nativeMessages.Add(new(offset, batch.Start, frame.Text));
+            }
+            else
+            {
+                var matches = _nativeMessages.Where(message => batch.Start - message.Slot == period &&
+                    Math.Abs(message.Offset - offset) <= 8).Take(2).ToArray();
+                if (matches.Length != 1) continue;
+                matches[0].Text.Append(frame.Text);
+                matches[0].Slot = batch.Start;
+            }
+            if ((frame.Type & 2) == 0) continue;
+            var completed = _nativeMessages.Where(message => message.Slot == batch.Start &&
+                Math.Abs(message.Offset - offset) <= 8).Take(2).ToArray();
+            if (completed.Length != 1) continue;
+            _nativeMessages.Remove(completed[0]);
+            ReceiveNativeMessage(completed[0].Text.ToString(), batch.Start + period, dial, offset, frame.Snr);
+        }
+        if (chatChanged) MarkRowsDirty(_chat);
+    }
+
+    private void ReceiveNativeMessage(string raw, DateTimeOffset time, int dial, int offset, int snr)
+    {
+        var match = Regex.Match(raw, @"^([A-Z0-9/]+):\s*([@A-Z0-9/]+)(?:\s(.*))?$");
+        if (!match.Success) return;
+        string from = match.Groups[1].Value, to = match.Groups[2].Value;
+        string body = match.Groups[3].Value.Trim(), command = "";
+        if (body == "ACK") { command = "ACK"; body = ""; }
+        else if (body.StartsWith("MSG ", StringComparison.Ordinal))
+        {
+            command = "MSG";
+            body = body[4..];
+            int separator = body.LastIndexOf(' ');
+            if (separator < 1 || !ValidNativeChecksum(body[..separator], body[(separator + 1)..])) return;
+            body = body[..separator];
+        }
+        else if (body.StartsWith("HEARTBEAT", StringComparison.Ordinal)) return;
+        else if (body.StartsWith("YES ", StringComparison.Ordinal)) { command = "YES"; body = body[4..]; }
+        else if (body == "NO") { command = "NO"; body = ""; }
+        string envelope = string.Join(" ", new[] { to, command, body }.Where(value => value.Length > 0));
+        var fields = JsonSerializer.SerializeToElement(new { FROM = from, TO = to, CMD = command, TEXT = envelope,
+            UTC = time.ToUnixTimeMilliseconds(), DIAL = dial, OFFSET = offset, SNR = snr });
+        HandleApiMessage(new("RX.DIRECTED", $"{from}: {envelope} ♢", fields));
+        if (command == "MSG" && to == _callsign && from != _callsign &&
+            _settings.Station?.AutoReply == true && CanSendNative)
+            _ = SendNativeAutomaticAsync($"{from} ACK");
+    }
+
+    private async Task SendNativeAutomaticAsync(string command)
+    {
+        try { await SendNativeAsync(command); }
+        catch (Exception error) when (error is IOException or OperationCanceledException or InvalidOperationException or
+            ArgumentException or TimeoutException or UnauthorizedAccessException or Win32Exception or
+            System.Runtime.InteropServices.COMException or JsonException)
+        {
+            if (!_txHalted) SetStatus(error.Message);
+        }
+    }
+
+    internal static bool ValidNativeChecksum(string body, string checksum)
+    {
+        const string alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ+-./?";
+        int crc = 0;
+        foreach (byte value in Encoding.UTF8.GetBytes(body))
+        {
+            crc ^= value;
+            for (int bit = 0; bit < 8; bit++)
+                crc = (crc & 1) != 0 ? (crc >> 1) ^ 0x8408 : crc >> 1;
+        }
+        return checksum.Length == 3 && checksum[0] == alphabet[crc / 1681] &&
+            checksum[1] == alphabet[crc / 41 % 41] && checksum[2] == alphabet[crc % 41];
+    }
+}
