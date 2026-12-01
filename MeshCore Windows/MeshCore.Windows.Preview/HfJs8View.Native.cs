@@ -109,7 +109,7 @@ internal sealed partial class HfJs8View
         }
     }
 
-    private async Task SendNativeAsync(string command)
+    private (Js8StationSettings Station, string Executable) PrepareNativeTransmit()
     {
         if (!NativeReady || _txHalted || _nativeTx is not null || _lab?.IsTransmitting == true ||
             _settings.Station is not { } station || Js8PhyLab.CleanExecutable() is not { } executable)
@@ -117,9 +117,15 @@ internal sealed partial class HfJs8View
         var external = System.Diagnostics.Process.GetProcessesByName("JS8Call");
         try
         {
-            if (external.Length > 0) throw new InvalidOperationException("Close JS8Call before transmitting from HFLink.");
+            if (external.Length > 0)
+                throw new InvalidOperationException("Transmission blocked. Close the separate JS8Call app, then try again.");
         }
         finally { foreach (var process in external) process.Dispose(); }
+        return (station, executable);
+    }
+
+    private async Task SendNativeAsync(string command, Js8StationSettings station, string executable)
+    {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(_nativeRxStop!.Token);
         _nativeTxStop = stop;
         _nativeTx = PlayNativeAsync(executable, station, command, stop.Token);
@@ -226,7 +232,11 @@ internal sealed partial class HfJs8View
 
     private async Task SendNativeAutomaticAsync(string command)
     {
-        try { await SendNativeAsync(command); }
+        try
+        {
+            var (station, executable) = PrepareNativeTransmit();
+            await SendNativeAsync(command, station, executable);
+        }
         catch (Exception error) when (error is IOException or OperationCanceledException or InvalidOperationException or
             ArgumentException or TimeoutException or UnauthorizedAccessException or Win32Exception or
             System.Runtime.InteropServices.COMException or JsonException)

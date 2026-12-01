@@ -1284,6 +1284,15 @@ internal sealed class PreviewWindow : Form
         if (view.Controls.Find("hfLinkInbox", true).SingleOrDefault() is not DataGridView inbox ||
             inbox.Columns["hfLinkResend"] is not { } resend) return false;
         var message = fixture.Js8InboxMessages().First(row => !row.Incoming);
+        try
+        {
+            await view.SubmitNativeMessageAsync("G1XYZ MSG HELLO", message.To, message.Text, message.Format, resend: message.Id);
+            return false;
+        }
+        catch (InvalidOperationException error) when (error.Message == "The gfsk8 modem is busy or unavailable.")
+        {
+            if (fixture.Js8InboxMessages().Single(row => row.Id == message.Id) != message) return false;
+        }
         var reply = JsonSerializer.SerializeToElement(new
         {
             FROM = "G1XYZ", TO = "M0ABC", CMD = " ACK", TEXT = "M0ABC ACK ♢",

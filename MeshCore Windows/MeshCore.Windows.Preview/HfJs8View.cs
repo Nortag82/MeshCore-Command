@@ -781,14 +781,15 @@ internal sealed partial class HfJs8View : UserControl
             dialHz: _settings.Station?.DialHz, resend: message.Id), refreshTab: _inbox);
     }
 
-    private async Task SubmitNativeMessageAsync(string command, string to, string body, HfMessageFormat format,
+    internal async Task SubmitNativeMessageAsync(string command, string to, string body, HfMessageFormat format,
         string? ackPeer = null, Guid? resend = null)
     {
+        var (station, executable) = PrepareNativeTransmit();
         _sending = true;
         try
         {
-            await _store.SubmitJs8Async(_callsign, to, body, format, () => SendNativeAsync(command),
-                dialHz: _settings.Station?.DialHz, ackPeer: ackPeer, resend: resend);
+            await _store.SubmitJs8Async(_callsign, to, body, format, () => SendNativeAsync(command, station, executable),
+                dialHz: station.DialHz, ackPeer: ackPeer, resend: resend);
             if (!_txHalted) SetStatus("Transmission finished. Receiving.");
         }
         finally
