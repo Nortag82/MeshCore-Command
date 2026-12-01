@@ -41,6 +41,16 @@ internal sealed class Js8PttLease(Action<bool> setLine, Action closePort)
 
 internal static class Js8LabTransmitter
 {
+    // The bundled gfsk8 worker writes unit-amplitude tones at a peak of 12,000 in PCM16.
+    // Use the same full-scale reference for the attenuation slider as JS8Call.
+    internal static IWaveProvider TransmitAudio(WaveStream wave, int attenuationDb)
+    {
+        return new VolumeSampleProvider(wave.ToSampleProvider())
+        {
+            Volume = (float)(short.MaxValue / 12000d * Math.Pow(10, -attenuationDb / 20d))
+        }.ToWaveProvider16();
+    }
+
     internal static bool SupportsPtt(Js8StationSettings? station) => station?.Ptt is "VOX" or "RTS" or "DTR";
 
     internal static async Task PlayAsync(Js8StationSettings station, string wav, int mode, int frames,
@@ -57,11 +67,7 @@ internal static class Js8LabTransmitter
         if (device.State != DeviceState.Active || device.DataFlow != DataFlow.Render)
             throw new InvalidOperationException("Reconnect the selected transmit audio device.");
         using var output = new WasapiOut(device, AudioClientShareMode.Shared, true, 50);
-        var attenuated = new VolumeSampleProvider(wave.ToSampleProvider())
-        {
-            Volume = (float)Math.Pow(10, -station.TxAudioAttenuationDb / 20d)
-        };
-        output.Init(attenuated.ToWaveProvider16());
+        output.Init(TransmitAudio(wave, station.TxAudioAttenuationDb));
         var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         output.PlaybackStopped += (_, args) =>
         {

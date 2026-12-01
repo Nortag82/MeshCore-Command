@@ -31,7 +31,7 @@ HFLink keeps Inbox and Chat history on this PC. **Show earlier activity** loads 
 
 ## Radio audio levels
 
-The **TX audio** slider next to the waterfall saves as you adjust it. The bundled modem uses the saved level on the next transmission. Move left to reduce audio drive. **0 dB** is full modem audio. Check ALC on the radio while transmitting.
+The **TX audio** slider next to the waterfall saves as you adjust it. The bundled modem uses the saved level on the next transmission. Move left to reduce audio drive. **0 dB** is full digital audio, using the same attenuation reference as JS8Call. For the same drive as before this calibration change, lower the HFLink slider setting by about 9 dB. Check the radio’s power output and ALC while transmitting.
 
 The **Windows input level** slider adjusts the selected radio capture device for Windows, including other apps that use that device. Watch the **RX peak** meter while receiving. If it repeatedly shows **near clip**, reduce the input level or the radio’s audio output. The meter shows peak audio in dBFS.
 

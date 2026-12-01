@@ -1118,7 +1118,7 @@ internal sealed class PreviewWindow : Form
 
     private static async Task<bool> CheckJs8HfLinkAsync(HfJs8View view, string dataDirectory)
     {
-        if (!CheckLabPttLease() || !HfJs8View.ValidNativeChecksum("HELLO 80 M TEST", "OU-") ||
+        if (!CheckLabPttLease() || !CheckNativeTransmitAudio() || !HfJs8View.ValidNativeChecksum("HELLO 80 M TEST", "OU-") ||
             HfJs8View.ValidNativeChecksum("HELLO 80 M TES", "OU-")) return false;
         bool nativeDecoder = Js8PhyLab.Executable() is not null;
         if (Js8PhyLab.CleanExecutable() is not null)
@@ -1252,6 +1252,22 @@ internal sealed class PreviewWindow : Form
         }
         return separate && hearsBand && filtered && findsText && mapWorks && readsInbox && band.VirtualMode &&
             !broadcast.Visible && direct.Visible && direct.Text == "DIRECT DRAFT";
+    }
+
+    private static bool CheckNativeTransmitAudio()
+    {
+        using var wave = new NAudio.Wave.RawSourceWaveStream(
+            new MemoryStream(BitConverter.GetBytes((short)12000)), new NAudio.Wave.WaveFormat(12000, 16, 1));
+        byte[] sample = new byte[sizeof(short)];
+        foreach (int attenuation in new[] { 0, 18, 45 })
+        {
+            wave.Position = 0;
+            int expected = (int)(short.MaxValue * Math.Pow(10, -attenuation / 20d));
+            if (Js8LabTransmitter.TransmitAudio(wave, attenuation).Read(sample, 0, sample.Length) != sample.Length ||
+                Math.Abs(BitConverter.ToInt16(sample) - expected) > 1)
+                return false;
+        }
+        return true;
     }
 
     private static bool CheckLabPttLease()
