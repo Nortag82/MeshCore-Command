@@ -4,6 +4,8 @@ HFLink uses the bundled gfsk8 modem. Stations running JS8Call can exchange stand
 
 Open **HFLink → Settings** to select the callsign, grid and radio audio devices. Set the radio dial and USB mode manually. For transmit, select VOX, RTS or DTR. Select **Save and start modem** to begin receiving. HFLink returns to receive after transmitting. **Back to radio** keeps receive running while you use MeshCore Command.
 
+Right-click **HFLink** in the board toolbar and select **Undock HFLink** to use it in a separate window. Select **Dock HFLink** in that window to bring it back into MeshCore Command.
+
 
 ## Inbox and heard stations
 
@@ -24,7 +26,7 @@ The receiver sends a receipt carrying the message ID after it saves the full tex
 
 ## Chat
 
-Select **Broadcast** at the top of HFLink to open **Chat** and start a broadcast draft. Type the message, select **Broadcast…** or press **Enter**, and confirm. HFLink sends your callsign and text addressed to the group shown beside the composer. The default is `@ALLCALL`. You can set a shared group in **HFLink → Settings**. An ordinary broadcast does not request an acknowledgement.
+Open **Chat** in HFLink to start a broadcast draft. Type the message, select **Broadcast…** or press **Enter**, and confirm. HFLink sends your callsign and text addressed to the group shown beside the composer. The default is `@ALLCALL`. You can set a shared group in **HFLink → Settings**. An ordinary broadcast does not request an acknowledgement.
 
 To repeat a broadcast, set **Repeat broadcast text** and **Repeat interval (minutes)** in **HFLink → Settings**, then choose **Start repeat…** on **Chat** and confirm the group, text and dial. The first send is after one interval. HFLink skips an interval if the modem is busy. Use **Stop repeat** to end the schedule, or **Stop TX** to stop the schedule and request a transmit halt. Repeat settings are saved. Starting Command never arms them automatically. Stop the schedule before tuning the radio manually.
 
@@ -48,7 +50,7 @@ Click **Auto RX level** during a normal received signal. HFLink samples five sec
 
 ## Dial frequency
 
-In **HFLink → Settings**, choose a **JS8Call band** to fill in its standard USB dial frequency. **Dial frequency (MHz)** also accepts a custom value. Use **Dial…** on the toolbar to set the displayed dial frequency, then tune the radio to the same frequency in USB.
+In **HFLink → Settings**, choose a **JS8Call band** to fill in its standard USB dial frequency. **Dial frequency (MHz)** also accepts a custom value. Use the band dropdown on the toolbar to switch to a preset. Tune the radio to the displayed frequency in USB when using the native modem.
 
 ## Relay inbox
 

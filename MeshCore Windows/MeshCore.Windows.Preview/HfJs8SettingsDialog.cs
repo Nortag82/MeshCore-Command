@@ -8,8 +8,9 @@ internal sealed class HfJs8SettingsDialog : Form
 {
     private sealed record Device(string Id, string Name) { public override string ToString() => Name; }
     private sealed record Speed(int Value, string Name) { public override string ToString() => Name; }
-    private sealed record BandPreset(string Band, decimal Mhz)
+    internal sealed record BandPreset(string Band, decimal Mhz)
     {
+        internal int Hz => (int)(Mhz * 1_000_000m);
         public override string ToString() => $"{Band}  ·  {Mhz:0.000#} MHz";
     }
 
@@ -20,7 +21,9 @@ internal sealed class HfJs8SettingsDialog : Form
         new("30 m", 10.130m), new("20 m", 14.078m), new("17 m", 18.104m), new("15 m", 21.078m),
         new("12 m", 24.922m), new("10 m", 28.078m), new("6 m", 50.318m)
     ];
+    internal static IReadOnlyList<BandPreset> BandPresets => Bands;
     private static readonly Speed[] Speeds = [new(0, "Normal"), new(4, "Slow"), new(1, "Fast"), new(2, "Turbo"), new(8, "Ultra")];
+    internal static string SpeedName(int speed) => Speeds.Single(item => item.Value == speed).Name;
     internal Js8LinkSettings Settings { get; private set; }
 
     internal HfJs8SettingsDialog(Js8LinkSettings settings, Action<IWin32Window>? openArchive = null)

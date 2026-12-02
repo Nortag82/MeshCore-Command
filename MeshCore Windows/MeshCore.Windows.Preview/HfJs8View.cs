@@ -16,6 +16,7 @@ internal sealed partial class HfJs8View : UserControl
     private readonly HfWaterfallView _waterfall = new();
     private const int WaterfallHeight = 205;
     private readonly RowStyle _waterfallRow = new(SizeType.Absolute, WaterfallHeight);
+    private readonly HfReceiveStatistics _receiveStatistics = new();
     private readonly bool _connectAllowed;
     private readonly Js8PhyLab? _lab;
     private IReadOnlySet<string> _commandContacts;
@@ -72,14 +73,19 @@ internal sealed partial class HfJs8View : UserControl
     private readonly HashSet<TabPage> _dirtyTabs = [];
     private readonly System.Windows.Forms.Timer _rowRefresh = new() { Interval = 200 };
     private int _bandRowsToShow = BandActivityLimit;
-    private readonly TextBox _destination = new() { Width = 120, MaxLength = 15, AccessibleName = "Destination callsign" };
+    private readonly TextBox _destination = new() { Name = "hfLinkDestination", Width = 120, MaxLength = 15, AccessibleName = "Destination callsign" };
     private readonly TextBox _draft = new() { Width = 400, MaxLength = 180, AccessibleName = "JS8 message" };
     private readonly TextBox _broadcastDraft = new() { Width = 400, MaxLength = 180, AccessibleName = "Broadcast message" };
     private readonly Label _status = new() { AutoSize = true, Margin = new Padding(3, 3, 3, 7) };
     private readonly Label _activity = new() { AutoSize = true, Anchor = AnchorStyles.Left };
     private readonly Label _target = new() { Text = "To", AutoSize = true, Anchor = AnchorStyles.Left };
-    private readonly Button _send, _broadcast, _leaveAtRelay, _checkRelay, _retrieve;
-    private readonly Button _installJs8, _waterfallToggle, _stopTx, _dial;
+    private readonly Button _send, _broadcast, _leaveAtRelay, _checkRelay, _retrieve, _reply;
+    private readonly Button _installJs8, _waterfallToggle, _stopTx, _back;
+    private readonly ComboBox _band = new()
+    {
+        Name = "hfLinkToolbarBand", AccessibleName = "JS8 band", DropDownStyle = ComboBoxStyle.DropDownList,
+        Width = 180, Anchor = AnchorStyles.Left
+    };
     private readonly HfContactsMap? _contactMap;
     private readonly Dictionary<string, int> _snr = new(StringComparer.Ordinal);
     private Js8LinkSettings _settings;
@@ -129,17 +135,10 @@ internal sealed partial class HfJs8View : UserControl
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         Controls.Add(layout);
-        var back = Button("Back to radio", returnToRadio);
-        back.Name = "hfLinkBack";
+        _back = Button("Back to radio", returnToRadio);
+        _back.Name = "hfLinkBack";
         var settings = Button("Settings", ConfigureAsync);
         settings.Name = "hfLinkJs8Settings";
-        var openBroadcast = Button("Broadcast", () =>
-        {
-            _tabs.SelectedTab = _chat;
-            _broadcastDraft.Focus();
-            return Task.CompletedTask;
-        });
-        openBroadcast.Name = "hfLinkOpenBroadcast";
         _installJs8 = Button("Install JS8Call…", InstallJs8Async);
         _installJs8.Visible = false;
         _waterfallToggle = Button("Hide waterfall", () =>
@@ -165,7 +164,20 @@ internal sealed partial class HfJs8View : UserControl
             return Task.CompletedTask;
         });
         _resumeModem.Name = "hfLinkResumeModem";
-        _dial = Button("Dial…", SetDialAsync);
+        _band.Items.AddRange(HfJs8SettingsDialog.BandPresets.ToArray());
+        _band.SelectionChangeCommitted += async (_, _) =>
+        {
+            try
+            {
+                if (_band.SelectedItem is HfJs8SettingsDialog.BandPreset preset) await SetDialAsync(preset.Hz);
+            }
+            catch (Exception error) when (error is Microsoft.Data.Sqlite.SqliteException or IOException or SocketException
+                or TimeoutException or OperationCanceledException)
+            {
+                SetStatus("HFLink band change: " + error.Message);
+            }
+            finally { RefreshBandSelection(); }
+        };
         _heartbeatButton = Button("Start heartbeat…", ToggleHeartbeatAsync);
         _heartbeatButton.Name = "hfLinkHeartbeat";
         _heartbeatNow = Button("HB Now", SendHeartbeatNowAsync);
@@ -176,7 +188,7 @@ internal sealed partial class HfJs8View : UserControl
             Text = "HFLink", AutoSize = true, Anchor = AnchorStyles.Left,
             Font = new Font("Segoe UI", 14, FontStyle.Bold), Margin = new Padding(8, 0, 14, 0)
         };
-        var toolbar = Row(back, title, openBroadcast, settings, _dial, _heartbeatButton, _heartbeatNow, _installJs8,
+        var toolbar = Row(_back, title, settings, _band, _heartbeatButton, _heartbeatNow, _installJs8,
             _waterfallToggle, _activity, _stopTx, _resumeModem);
         toolbar.Margin = new Padding(0, 0, 0, 5);
         _inboxAlert = Button("New message in HFLink", () =>
@@ -200,10 +212,16 @@ internal sealed partial class HfJs8View : UserControl
         _autoRxAudio = Button("Auto RX level", AutoRxAudioAsync);
         _autoRxAudio.Name = "hfLinkAutoRxAudio";
         var waterfallArea = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
-        waterfallArea.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        waterfallArea.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        waterfallArea.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        waterfallArea.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        var radioDetails = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
+        radioDetails.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        radioDetails.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        _receiveStatistics.Reset(_settings.Station?.Speed);
+        radioDetails.Controls.Add(_receiveStatistics, 0, 0);
+        radioDetails.Controls.Add(CreateAudioControls(), 1, 0);
         waterfallArea.Controls.Add(_waterfall, 0, 0);
-        waterfallArea.Controls.Add(CreateAudioControls(), 1, 0);
+        waterfallArea.Controls.Add(radioDetails, 1, 0);
         layout.Controls.Add(waterfallArea, 0, 2);
         _tabs.Name = "hfLinkJs8Tabs";
         _tabs.TabPages.AddRange([_chat, _contacts]);
@@ -220,11 +238,18 @@ internal sealed partial class HfJs8View : UserControl
 
         _checkRelay = Button("Check relay", () => RelayQueryAsync(null));
         _retrieve = Button("Retrieve message", () => RelayQueryAsync(_relayMessageId));
-        var reply = Button("Reply", () =>
+        _reply = Button("Reply", () =>
         {
-            if (_inboxRows.SelectedItem is { } message && message.Incoming) ComposeTo(message.From);
+            if (InboxReplyDestination() is { } destination)
+            {
+                ComposeTo(destination);
+                _draft.Select(_draft.TextLength, 0);
+                SetStatus($"Replying to {destination}.");
+            }
             return Task.CompletedTask;
         });
+        _reply.Name = "hfLinkReply";
+        _reply.Enabled = false;
         _inboxRows.Name = "hfLinkInbox";
         _inboxRows.Columns[3].Width = 168;
         var resendColumn = new DataGridViewButtonColumn
@@ -264,7 +289,7 @@ internal sealed partial class HfJs8View : UserControl
             try { await ResendAsync(message); }
             catch (Exception error) when (error is ArgumentException or IOException or InvalidOperationException or OperationCanceledException or TimeoutException or UnauthorizedAccessException or Win32Exception or System.Runtime.InteropServices.COMException or JsonException or Microsoft.Data.Sqlite.SqliteException) { if (!_txHalted) SetStatus(error.Message); }
         };
-        _inboxRows.CurrentCellChanged += (_, _) => _inboxBody.Text = _inboxRows.SelectedItem?.Text ?? "";
+        _inboxRows.CurrentCellChanged += (_, _) => RefreshInboxSelection();
         _inboxRows.CellClick += (_, args) => { if (args.RowIndex >= 0) ReadSelectedInboxMessage(); };
         _inboxRows.CellDoubleClick += (_, args) =>
         {
@@ -282,7 +307,7 @@ internal sealed partial class HfJs8View : UserControl
         inboxFooter.RowStyles.Add(new RowStyle(SizeType.Absolute, _inboxBody.Height + _inboxBody.Margin.Vertical));
         inboxFooter.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         inboxFooter.Controls.Add(_inboxBody, 0, 0);
-        inboxFooter.Controls.Add(Row(reply, _checkRelay, _retrieve, DeleteButton(_inboxRows)), 0, 1);
+        inboxFooter.Controls.Add(Row(_reply, _checkRelay, _retrieve, DeleteButton(_inboxRows)), 0, 1);
         AddGrid(_inbox, _inboxRows, inboxFooter);
         _repeatBroadcast = Button("Start repeat…", ToggleRepeatBroadcastAsync);
         _repeatBroadcast.Name = "hfLinkRepeatBroadcast";
@@ -488,6 +513,7 @@ internal sealed partial class HfJs8View : UserControl
     private void RefreshWaterfall()
     {
         _waterfall.Visible = _showWaterfall;
+        _receiveStatistics.Visible = _showWaterfall;
         _audioControls.Visible = _showWaterfall;
         _waterfallRow.Height = _showWaterfall ? WaterfallHeight : 0;
         _waterfallToggle.Text = _showWaterfall ? "Hide waterfall" : "Show waterfall";
@@ -1146,37 +1172,39 @@ internal sealed partial class HfJs8View : UserControl
         }
     }
 
-    private async Task SetDialAsync()
+    internal void SetUndocked(bool undocked) => _back.Text = undocked ? "Dock HFLink" : "Back to radio";
+
+    private void RefreshBandSelection()
     {
-        if (_settings.Station is not { } station || _sending || _nativeTx is not null || _activity.Text == "TX active") return;
-        if (_broadcastTimer.Enabled || _heartbeatTimer.Enabled)
-        {
-            StopSchedules();
-            SetActions();
-            SetStatus("Scheduled transmissions stopped before changing the dial.");
-        }
-        using var dialog = new Form { Text = "HFLink dial frequency", StartPosition = FormStartPosition.CenterParent,
-            FormBorderStyle = FormBorderStyle.FixedDialog, ClientSize = new Size(405, 106), MaximizeBox = false, MinimizeBox = false };
-        var frequency = HfJs8SettingsDialog.DialInput(station.DialHz);
-        var save = new HfLinkTheme.ActionButton { Text = "Apply", AutoSize = true, DialogResult = DialogResult.OK };
-        var cancel = new HfLinkTheme.ActionButton { Text = "Cancel", AutoSize = true, DialogResult = DialogResult.Cancel };
-        dialog.Controls.Add(Row(new Label { Text = "Dial frequency (MHz)", AutoSize = true, Anchor = AnchorStyles.Left }, frequency, save, cancel));
-        dialog.AcceptButton = save;
-        dialog.CancelButton = cancel;
-        HfLinkTheme.Apply(dialog);
-        if (dialog.ShowDialog(this) != DialogResult.OK || _nativeTx is not null || _activity.Text == "TX active") return;
+        int? hz = _settings.Station?.DialHz;
+        var preset = HfJs8SettingsDialog.BandPresets.FirstOrDefault(band => band.Hz == hz);
+        string label = hz is { } frequency ? $"Custom · {frequency / 1_000_000m:0.000###} MHz" : "JS8 band";
+        if (_band.Items[0] is string previous && (preset is not null || previous != label))
+            _band.Items.RemoveAt(0);
+        if (preset is null && _band.Items[0] is not string)
+            _band.Items.Insert(0, label);
+        _band.SelectedIndex = preset is null ? 0 : _band.Items.IndexOf(preset);
+    }
+
+    private async Task SetDialAsync(int hz)
+    {
+        if (_settings.Station is not { } station || station.DialHz == hz || _sending ||
+            _nativeTx is not null || _activity.Text == "TX active" || _lab?.IsTransmitting == true) return;
+
+        StopSchedules();
         ClearNativeAcknowledgements();
         ClearCommandLinks();
-        int hz = (int)(frequency.Value * 1_000_000);
         var changed = _settings with { Station = station with { DialHz = hz } };
         _store.SaveJs8Settings(changed);
         _settings = changed;
+        _receiveStatistics.Reset(station.Speed);
         _lab?.SetDial(hz);
+        SetActions();
         if (_client is { } client && _lifetime is { } lifetime && _callsign.Length > 0)
             await client.RequestAsync("RIG.SET_FREQ", "", lifetime.Token, dialHz: hz);
         SetStatus(station.CatPort.Length > 0 && _client is not null
-            ? $"CAT dial change requested. Confirm {frequency.Value:0.000000} MHz on the radio."
-            : $"HFLink dial saved. Set the radio to {frequency.Value:0.000000} MHz.");
+            ? $"CAT dial change requested. Confirm {hz / 1_000_000m:0.000000} MHz on the radio."
+            : $"HFLink dial saved. Set the radio to {hz / 1_000_000m:0.000000} MHz.");
         SetActions();
     }
 
@@ -1300,6 +1328,19 @@ internal sealed partial class HfJs8View : UserControl
         _draft.Focus();
     }
 
+    private string? InboxReplyDestination()
+    {
+        if (_inboxRows.SelectedItem is not { } message) return null;
+        string otherStation = message.Incoming ? message.From : message.To;
+        return Js8CallClient.TryCall(otherStation, out string callsign) ? callsign : null;
+    }
+
+    private void RefreshInboxSelection()
+    {
+        _inboxBody.Text = _inboxRows.SelectedItem?.Text ?? "";
+        _reply.Enabled = InboxReplyDestination() is not null;
+    }
+
     private void SetActions()
     {
         if (IsDisposed) return;
@@ -1312,8 +1353,9 @@ internal sealed partial class HfJs8View : UserControl
         _lab?.SetTransmitInhibited(_txHalted || _nativeTx is not null || _sending);
         _txAudio.Enabled = _settings.Station is not null && !_sending && _nativeTx is null && _lab?.IsTransmitting != true;
         SetAutoRxAction();
-        _dial.Enabled = _settings.Station is not null && _activity.Text != "TX active" && !_sending;
-        _dial.Text = _settings.Station is { } station ? $"Dial {station.DialHz / 1_000_000m:0.0000} MHz…" : "Dial…";
+        _band.Enabled = _settings.Station is not null && !_sending && _nativeTx is null &&
+            _activity.Text != "TX active" && _lab?.IsTransmitting != true;
+        RefreshBandSelection();
         bool inbox = _tabs.SelectedTab == _inbox;
         bool publicChat = _tabs.SelectedTab == _chat;
         bool relay = available && _settings.Relay.Length > 0 && _settings.Relay != _callsign;
@@ -1365,7 +1407,7 @@ internal sealed partial class HfJs8View : UserControl
             if (tab == _inbox)
             {
                 _inboxRows.SetItems(_store.Js8InboxMessages());
-                _inboxBody.Text = _inboxRows.SelectedItem?.Text ?? "";
+                RefreshInboxSelection();
             }
             else if (tab == _chat) RefreshChatRows();
             else if (tab == _contacts) RefreshContactRows();

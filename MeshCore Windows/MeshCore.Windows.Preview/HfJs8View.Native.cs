@@ -42,6 +42,7 @@ internal sealed partial class HfJs8View
         _nativeRxStop?.Dispose();
         _nativeRxStop = new CancellationTokenSource();
         _nativeMessages.Clear();
+        _receiveStatistics.Reset(station.Speed);
         _nativeRx = RunNativeReceiveAsync(executable, station, _nativeRxStop.Token);
     }
 
@@ -176,7 +177,9 @@ internal sealed partial class HfJs8View
         _nativeMessages.RemoveAll(message => batch.Start - message.Slot > period);
         int dial = _settings.Station!.DialHz;
         bool chatChanged = false;
-        foreach (var frame in batch.Frames.Where(frame => !frame.LowConfidence))
+        var frames = batch.Frames.Where(frame => !frame.LowConfidence).ToArray();
+        _receiveStatistics.Observe(batch.Start + period, frames);
+        foreach (var frame in frames)
         {
             int offset = (int)Math.Round(frame.OffsetHz);
             if (Js8CallClient.TryCall(frame.From, out string heard) && heard != _callsign)

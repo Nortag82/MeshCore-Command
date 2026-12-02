@@ -359,6 +359,7 @@ internal sealed class PreviewWindow : Form
     private byte[]? _pendingRestore;
     private FirmwareDialog? _firmwareDialog;
     private HfJs8View? _hfLinkView;
+    private Form? _hfLinkWindow;
     private HfInboxUnread _hfUnread = new();
     private string? _hfLinkTestDirectory;
     private readonly string? _testReceipt, _testNonce;
@@ -436,7 +437,11 @@ internal sealed class PreviewWindow : Form
                 await _sessions.DisposeAsync(); _elevationHttp.Dispose();
             }
             catch (Exception error) { System.Diagnostics.Debug.WriteLine("Preview shutdown: " + error.Message); }
-            finally { Close(); }
+            finally
+            {
+                DockHfLinkWindow(showView: false);
+                Close();
+            }
         };
     }
 
@@ -505,6 +510,7 @@ internal sealed class PreviewWindow : Form
                     board_connect_serial: (...a)=>call('board_connect_serial',...a),
                     open_firmware: (...a)=>call('open_firmware',...a),
                     open_hflink: (...a)=>call('open_hflink',...a),
+                    undock_hflink: ()=>call('undock_hflink'),
                     open_hflink_inbox: ()=>call('open_hflink_inbox'),
                     default_network: (...a)=>call('default_network',...a), wifi_scan: (...a)=>call('wifi_scan',...a),
                     board_rename: (...a)=>call('board_rename',...a), board_disconnect: (...a)=>call('board_disconnect',...a), board_forget: (...a)=>call('board_forget',...a),
@@ -529,6 +535,19 @@ internal sealed class PreviewWindow : Form
                     flash.onclick=async()=>{const result=await window.pywebview.api.open_firmware();if(result.error)alert(result.error)};
                     const hf=document.createElement('button');hf.id='open-hflink';hf.type='button';hf.textContent='HFLink';flash.after(hf);
                     hf.onclick=async()=>{const result=await window.pywebview.api.open_hflink();if(result.error)alert(result.error)};
+                    const hfActions=document.createElement('div');hfActions.id='hflink-actions';hfActions.popover='auto';
+                    const undock=document.createElement('button');undock.id='undock-hflink';undock.type='button';undock.textContent='Undock HFLink';undock.autofocus=true;
+                    hfActions.append(undock);document.body.append(hfActions);
+                    hf.title='Right-click to undock HFLink';
+                    hf.addEventListener('contextmenu',event=>{
+                      event.preventDefault();
+                      const bounds=hf.getBoundingClientRect();
+                      hfActions.showPopover();
+                      hfActions.style.left=Math.max(0,Math.min(bounds.left,innerWidth-hfActions.offsetWidth))+'px';
+                      hfActions.style.top=bounds.bottom+'px';
+                      undock.focus();
+                    });
+                    undock.onclick=async()=>{hfActions.hidePopover();hf.focus();const result=await window.pywebview.api.undock_hflink();if(result.error)alert(result.error)};
                     const unread=document.createElement('button');unread.id='hflink-unread';unread.type='button';unread.hidden=true;hf.after(unread);
                     const unreadStatus=document.createElement('span');unreadStatus.className='toolbar-announcement';unreadStatus.setAttribute('role','status');unread.after(unreadStatus);
                     window.chrome.webview.addEventListener('message',e=>{
@@ -693,9 +712,20 @@ internal sealed class PreviewWindow : Form
                                         "window.hfLinkRadioFrame === document.querySelector('iframe')") != "true") Environment.ExitCode = 1;
                                     if (Environment.ExitCode == 0)
                                     {
-                                        await _web.CoreWebView2.ExecuteScriptAsync(openHfLink);
-                                        for (int attempt = 0; attempt < 50 && !view.Visible; attempt++) await Task.Delay(100);
-                                        if (_hfLinkView != view || !view.Visible || !await CheckJs8HfLinkAsync(view, _hfLinkTestDirectory!))
+                                        string menuOpened = await _web.CoreWebView2.ExecuteScriptAsync("""
+                                            (()=>{document.getElementById('open-hflink').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
+                                            const open=document.querySelector('#hflink-actions:popover-open')!==null;
+                                            if(open)document.getElementById('undock-hflink').click();
+                                            return open})()
+                                            """);
+                                        for (int attempt = 0; attempt < 50 && _hfLinkWindow?.Visible != true; attempt++) await Task.Delay(100);
+                                        if (menuOpened != "true" || _hfLinkWindow is not { Visible: true } window || view.FindForm() != window ||
+                                            !_web.Visible || back.Text != "Dock HFLink" || await _web.CoreWebView2.ExecuteScriptAsync(
+                                                "window.hfLinkRadioFrame === document.querySelector('iframe')") != "true")
+                                            Environment.ExitCode = 1;
+                                        back.PerformClick();
+                                        if (_hfLinkWindow is not null || _hfLinkView != view || view.FindForm() != this ||
+                                            _web.Visible || !view.Visible || !await CheckJs8HfLinkAsync(view, _hfLinkTestDirectory!))
                                             Environment.ExitCode = 1;
                                         await ReturnToRadioAsync();
                                         if (Environment.ExitCode == 0 &&
@@ -920,6 +950,9 @@ internal sealed class PreviewWindow : Form
                 case "open_hflink":
                     ShowHfLink();
                     result = new { ok = true }; break;
+                case "undock_hflink":
+                    UndockHfLink();
+                    result = new { ok = true }; break;
                 case "open_hflink_inbox":
                     ShowHfLink();
                     _hfLinkView!.OpenUnreadInbox();
@@ -1013,6 +1046,7 @@ internal sealed class PreviewWindow : Form
                     byte[] pending = _pendingRestore; _pendingRestore = null;
                     if (_hfLinkView is not null) await _hfLinkView.StopAsync();
                     BackupRestore.Apply(pending, _dataDirectory, _credentials);
+                    DockHfLinkWindow(showView: false);
                     _hfLinkView?.Dispose();
                     _hfLinkView = null;
                     _profiles = new BoardProfiles(Path.Combine(_dataDirectory, "boards.json"));
@@ -1065,7 +1099,7 @@ internal sealed class PreviewWindow : Form
             _web.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new { type = "result", id, value = result }));
     }
 
-    private void ShowHfLink()
+    private HfJs8View GetHfLinkView()
     {
         if (_closing) throw new InvalidOperationException("MeshCore Command is closing.");
         if (_hfLinkView is null)
@@ -1086,11 +1120,72 @@ internal sealed class PreviewWindow : Form
             _hfLinkView = new HfJs8View(directory, _experimentalRadio && !_smokeTest, ReturnToRadioAsync, NotifyHfLinkMessage, map, UpdateHfUnread);
             _content.Controls.Add(_hfLinkView);
         }
+        return _hfLinkView;
+    }
+
+    private void ShowHfLink()
+    {
+        var view = GetHfLinkView();
+        if (_hfLinkWindow is { } window)
+        {
+            if (window.WindowState == FormWindowState.Minimized) window.WindowState = FormWindowState.Normal;
+            window.Activate();
+            return;
+        }
+
         _web.Hide();
-        _hfLinkView.Show();
-        _hfLinkView.BringToFront();
-        _hfLinkView.Select();
-        _hfLinkView.EnterView();
+        view.Show();
+        view.BringToFront();
+        view.Select();
+        view.EnterView();
+    }
+
+    private void UndockHfLink()
+    {
+        var view = GetHfLinkView();
+        if (_hfLinkWindow is not null)
+        {
+            ShowHfLink();
+            return;
+        }
+
+        var window = new Form
+        {
+            Text = "MeshCore Command — HFLink", ClientSize = new Size(1120, 740),
+            MinimumSize = new Size(760, 480), StartPosition = FormStartPosition.WindowsDefaultLocation,
+            BackColor = view.BackColor, ShowInTaskbar = !_smokeTest
+        };
+        if (_smokeTest) window.Opacity = 0;
+        _hfLinkWindow = window;
+        window.FormClosing += async (_, _) =>
+        {
+            if (!ReferenceEquals(_hfLinkWindow, window)) return;
+            DockHfLinkWindow(showView: false, closeWindow: false);
+            if (_closing) return;
+            try { await view.LeaveViewAsync(); }
+            catch (Exception error) { System.Diagnostics.Debug.WriteLine("Closing HFLink window: " + error.Message); }
+        };
+        window.Controls.Add(view);
+        view.SetUndocked(true);
+        _web.Show();
+        view.Show();
+        window.Show();
+        view.EnterView();
+    }
+
+    private void DockHfLinkWindow(bool showView, bool closeWindow = true)
+    {
+        if (_hfLinkWindow is not { } window || _hfLinkView is not { } view) return;
+        _hfLinkWindow = null;
+        view.Hide();
+        _content.Controls.Add(view);
+        view.SetUndocked(false);
+        if (closeWindow) window.Close();
+        if (showView && !_closing)
+        {
+            RestoreAndActivate();
+            ShowHfLink();
+        }
     }
 
     private void UpdateHfUnread(HfInboxUnread unread)
@@ -1102,7 +1197,10 @@ internal sealed class PreviewWindow : Form
 
     private void NotifyHfLinkMessage(HfMessage message)
     {
-        if (_closing || (_hfLinkView?.Visible == true && WindowState != FormWindowState.Minimized)) return;
+        bool viewingHfLink = _hfLinkWindow is { } window
+            ? window.ContainsFocus && window.WindowState != FormWindowState.Minimized
+            : _hfLinkView?.Visible == true && WindowState != FormWindowState.Minimized;
+        if (_closing || viewingHfLink) return;
         string title = message.Simulated ? "HFLink · Simulation" :
             message.Format == HfMessageFormat.Js8Public ? "HFLink · JS8Call broadcast" : "HFLink · JS8Call Inbox message";
         _notifications.Show(title, $"From {message.From} · To {message.To}\n{message.Text}", () => OpenHfLinkMessage(message));
@@ -1111,7 +1209,7 @@ internal sealed class PreviewWindow : Form
     private void OpenHfLinkMessage(HfMessage message)
     {
         if (_closing) return;
-        RestoreAndActivate();
+        if (_hfLinkWindow is null) RestoreAndActivate();
         ShowHfLink();
         _hfLinkView!.SelectMessage(message, clearFilter: true);
     }
@@ -1128,6 +1226,10 @@ internal sealed class PreviewWindow : Form
         }
         if (!CheckLabPttLease() || !CheckNativeTransmitAudio() || !HfJs8View.ValidNativeChecksum("HELLO 80 M TEST", "OU-") ||
             HfJs8View.ValidNativeChecksum("HELLO 80 M TES", "OU-")) return false;
+        if (view.Controls.Find("hfLinkWaterfallPlot", true).SingleOrDefault()?.Parent is not TableLayoutPanel waterfallArea ||
+            waterfallArea.GetColumnWidths() is not [int waterfallWidth, int detailsWidth] ||
+            waterfallWidth <= 0 || Math.Abs(waterfallWidth - detailsWidth) > 1)
+            return false;
         bool nativeDecoder = Js8PhyLab.Executable() is not null;
         if (Js8PhyLab.CleanExecutable() is not null)
         {
@@ -1146,22 +1248,34 @@ internal sealed class PreviewWindow : Form
             view.Controls.Find("hfLinkJs8Settings", true).SingleOrDefault() is not Button ||
             view.Controls.Find("hfLinkJs8Tabs", true).SingleOrDefault() is not TabControl tabs ||
             !tabs.TabPages.Cast<TabPage>().Select(tab => tab.Text).SequenceEqual(expectedTabs) ||
-            view.Controls.Find("hfLinkOpenBroadcast", true).SingleOrDefault() is not Button openBroadcast ||
+            view.Controls.Find("hfLinkOpenBroadcast", true).Length != 0 ||
+            view.Controls.Find("hfLinkToolbarBand", true).SingleOrDefault() is not ComboBox toolbarBand ||
+            toolbarBand.Items.Count != 11 || toolbarBand.SelectedItem is not HfJs8SettingsDialog.BandPreset { Hz: 14_078_000 } ||
             view.Controls.Find("hfLinkSendBroadcast", true).SingleOrDefault() is not Button sendBroadcast ||
             view.Controls.Find("hfLinkDirectDraft", true).SingleOrDefault() is not TextBox direct ||
             view.Controls.Find("hfLinkBroadcastDraft", true).SingleOrDefault() is not TextBox broadcast ||
             view.Controls.Find("hfLinkChat", true).SingleOrDefault() is not DataGridView band ||
             view.Controls.Find("hfLinkHeartbeat", true).SingleOrDefault() is not Button { Enabled: false } heartbeat ||
             view.Controls.Find("hfLinkHeartbeatNow", true).SingleOrDefault() is not Button { Enabled: false, Text: "HB Now" } heartbeatNow ||
-            heartbeat.Parent != openBroadcast.Parent || heartbeatNow.Parent != openBroadcast.Parent ||
+            heartbeat.Parent != toolbarBand.Parent || heartbeatNow.Parent != toolbarBand.Parent ||
             view.Controls.Find("hfLinkHideHeartbeats", true).SingleOrDefault() is not CheckBox hideHeartbeats ||
             view.Controls.Find("hfLinkChatSearch", true).SingleOrDefault() is not Button search ||
             view.Controls.Find("hfLinkChatSearchText", true).SingleOrDefault() is not TextBox searchText)
             return false;
 
+        var commitBandSelection = typeof(ComboBox).GetMethod("OnSelectionChangeCommitted",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        var bandSettings = new HfLink(Path.Combine(dataDirectory, "hflink-native.sqlite3"));
+        foreach (int hz in new[] { 7_078_000, 14_078_000 })
+        {
+            toolbarBand.SelectedItem = HfJs8SettingsDialog.BandPresets.Single(band => band.Hz == hz);
+            commitBandSelection.Invoke(toolbarBand, [EventArgs.Empty]);
+            if (bandSettings.Js8Settings().Station?.DialHz != hz) return false;
+        }
+
         tabs.SelectedIndex = tabs.TabCount - 1;
         direct.Text = "DIRECT DRAFT";
-        openBroadcast.PerformClick();
+        tabs.SelectedIndex = 0;
         bool separate = tabs.SelectedIndex == 0 && !direct.Visible && broadcast.Visible && sendBroadcast.Visible &&
             !sendBroadcast.Enabled && broadcast.Text.Length == 0;
         broadcast.Text = "PUBLIC DRAFT";
@@ -1339,6 +1453,19 @@ internal sealed class PreviewWindow : Form
         var after = FindMessage();
         bool delivered = after?.Cells[3].Value as string == "Sent and Received" &&
             after.Cells[resend.Index].Value as string == "" && fixture.Js8Unread().Count == 0;
+        var incoming = inbox.Rows.Cast<DataGridViewRow>()
+            .FirstOrDefault(row => row.Cells[4].Value as string == "INBOX REFRESH");
+        if (after is null || incoming is null ||
+            view.Controls.Find("hfLinkReply", true).SingleOrDefault() is not Button replyButton ||
+            view.Controls.Find("hfLinkDestination", true).SingleOrDefault() is not TextBox destination ||
+            view.Controls.Find("hfLinkDirectDraft", true).SingleOrDefault() is not TextBox draft) return false;
+        draft.Text = "REPLY DRAFT";
+        inbox.CurrentCell = after.Cells[0];
+        replyButton.PerformClick();
+        if (destination.Text != "G1XYZ" || draft.Text != "REPLY DRAFT") return false;
+        inbox.CurrentCell = incoming.Cells[0];
+        replyButton.PerformClick();
+        if (destination.Text != "G2XYZ" || draft.Text != "REPLY DRAFT") return false;
         var slot = DateTimeOffset.UtcNow;
         view.ReceiveNative(new(slot, [new("head", 1, 1500, -12, 0, "G4XYZ: M0ABC MSG ", "G4XYZ", "M0ABC")]), 0);
         view.ReceiveNative(new(slot.AddSeconds(15), [new("middle", 0, 1501, -12, 0, "HELLO 80 M TEST O")]), 0);
@@ -1350,6 +1477,11 @@ internal sealed class PreviewWindow : Form
         view.ReceiveNative(new(slot.AddSeconds(45),
             [new("invalid", 3, 1500, -12, 0, "G4XYZ: M0ABC MSG HELLO 80 M TEST BAD", "G4XYZ", "M0ABC")]), 0);
         bool invalidDidNotAck = view.PendingNativeAcknowledgements == 1;
+        view.ReceiveNative(new(slot.AddSeconds(60), [new("noise", 3, 999, -2, 0, LowConfidence: true)]), 0);
+        string? RxStat(string name) => view.Controls.Find($"hfLinkRxStats{name}", true).SingleOrDefault()?.Text;
+        bool statisticsMatch = RxStat("Slots") == "5" && RxStat("Frames") == "4" &&
+            RxStat("LastDecode") == slot.AddSeconds(60).ToUniversalTime().ToString("HH:mm:ss") &&
+            RxStat("Snr") == "-12 dB" && RxStat("Offset") == "1500 Hz";
         view.SaveCommandContact("G4XYZ", enabled: true);
         const string enhancedId = "11AA22BB3333";
         void CommandPacket(string text, DateTimeOffset time)
@@ -1372,7 +1504,7 @@ internal sealed class PreviewWindow : Form
                 { From: "G4XYZ", Text: "CONFIRMED TEXT", Unread: true };
         await ReturnToRadioAsync();
         return delivered && decodedNative && partialDidNotAck && acknowledgedWhileUnread && invalidDidNotAck &&
-            requiresLinkCheck && commandReceipt;
+            requiresLinkCheck && commandReceipt && statisticsMatch;
     }
 
     private async Task<bool> CheckHfUnreadAlertsAsync(HfJs8View view)
@@ -1459,6 +1591,11 @@ internal sealed class PreviewWindow : Form
     private async Task ReturnToRadioAsync()
     {
         if (_hfLinkView is null) return;
+        if (_hfLinkWindow is not null)
+        {
+            DockHfLinkWindow(showView: true);
+            return;
+        }
         await _hfLinkView.LeaveViewAsync();
         if (_closing) return;
         _hfLinkView.Hide();
@@ -1468,7 +1605,7 @@ internal sealed class PreviewWindow : Form
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
-        if (keyData == Keys.F11 && _hfLinkView?.Visible == true)
+        if (keyData == Keys.F11 && _hfLinkWindow is null && _hfLinkView?.Visible == true)
         {
             ToggleFullScreen();
             return true;
