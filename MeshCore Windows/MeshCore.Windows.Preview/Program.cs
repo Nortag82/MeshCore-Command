@@ -1350,8 +1350,29 @@ internal sealed class PreviewWindow : Form
         view.ReceiveNative(new(slot.AddSeconds(45),
             [new("invalid", 3, 1500, -12, 0, "G4XYZ: M0ABC MSG HELLO 80 M TEST BAD", "G4XYZ", "M0ABC")]), 0);
         bool invalidDidNotAck = view.PendingNativeAcknowledgements == 1;
+        view.SaveCommandContact("G4XYZ", enabled: true);
+        const string enhancedId = "11AA22BB3333";
+        void CommandPacket(string text, DateTimeOffset time)
+        {
+            var parameters = JsonSerializer.SerializeToElement(new
+            {
+                FROM = "G4XYZ", TO = "M0ABC", CMD = "MSG", TEXT = $"M0ABC MSG {text}",
+                UTC = time.ToUnixTimeMilliseconds(), DIAL = 14_078_000, OFFSET = 1500, SNR = -12
+            });
+            view.HandleApiMessage(new("RX.DIRECTED", $"G4XYZ: M0ABC MSG {text}", parameters), acknowledgeNative: true);
+        }
+        string confirmed = $"HFLC1 MSG {enhancedId} CONFIRMED TEXT";
+        CommandPacket(confirmed, slot.AddMinutes(2));
+        bool requiresLinkCheck = fixture.Js8InboxMessages().All(row => row.Js8DeliveryId != enhancedId);
+        CommandPacket("HFLC1 CHECK 44BB55CC6666", slot.AddMinutes(3));
+        CommandPacket(confirmed, slot.AddMinutes(4));
+        CommandPacket(confirmed, slot.AddMinutes(5));
+        bool commandReceipt = view.PendingNativeAcknowledgements == 4 &&
+            fixture.Js8InboxMessages().SingleOrDefault(row => row.Js8DeliveryId == enhancedId) is
+                { From: "G4XYZ", Text: "CONFIRMED TEXT", Unread: true };
         await ReturnToRadioAsync();
-        return delivered && decodedNative && partialDidNotAck && acknowledgedWhileUnread && invalidDidNotAck;
+        return delivered && decodedNative && partialDidNotAck && acknowledgedWhileUnread && invalidDidNotAck &&
+            requiresLinkCheck && commandReceipt;
     }
 
     private async Task<bool> CheckHfUnreadAlertsAsync(HfJs8View view)

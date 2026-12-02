@@ -408,8 +408,10 @@ internal sealed partial class HfJs8View : UserControl
         _broadcastDraft.Name = "hfLinkBroadcastDraft";
         _draft.Name = "hfLinkDirectDraft";
         _leaveAtRelay = Button("Leave at relay…", () => SendAsync(publicChat: false, viaRelay: true));
+        _checkCommandLink = Button("Check Command link…", CheckCommandLinkAsync);
+        _sendConfirmed = Button("Send confirmed…", () => SendAsync(publicChat: false, confirmed: true));
         layout.Controls.Add(Row(_target, _destination,
-            _draft, _broadcastDraft, _send, _broadcast, _leaveAtRelay), 0, 4);
+            _draft, _broadcastDraft, _send, _broadcast, _checkCommandLink, _sendConfirmed, _leaveAtRelay), 0, 4);
         _rowRefresh.Tick += (_, _) =>
         {
             _rowRefresh.Stop();
@@ -422,6 +424,7 @@ internal sealed partial class HfJs8View : UserControl
             if (_tabs.SelectedTab == _contacts && _contactMap is not null) await _contactMap.LoadAsync();
         };
         _destination.TextChanged += (_, _) => SetActions();
+        _draft.TextChanged += (_, _) => SetActions();
         SendOnEnter(_draft, _send);
         SendOnEnter(_broadcastDraft, _broadcast);
         HfLinkTheme.Apply(this);
@@ -658,6 +661,9 @@ internal sealed partial class HfJs8View : UserControl
             }
             _store.HearJs8Stations([Heard(incoming.From, data.Params)]);
             MarkRowsDirty(_contacts);
+            if (acknowledgeNative && Js8CallClient.Number(data.Params, "DIAL") is int dial &&
+                Js8CallClient.Number(data.Params, "OFFSET") is int commandOffset &&
+                HandleCommandDelivery(incoming, dial, commandOffset)) return;
             if (incoming.Command == "ACK" && incoming.To == _callsign)
             {
                 if (_store.AcknowledgeJs8(incoming, Js8CallClient.Number(data.Params, "DIAL")) is not null)
@@ -700,7 +706,7 @@ internal sealed partial class HfJs8View : UserControl
         return new(call, Js8CallClient.Time(parameters), HfMessageFormat.Js8Direct, false, grid);
     }
 
-    private bool StoreReceived(Js8Received incoming, bool notify, bool unread = true)
+    private bool StoreReceived(Js8Received incoming, bool notify, bool unread = true, string? deliveryId = null)
     {
         if (incoming.From == _callsign || _callsign.Length == 0) return false;
         bool own = incoming.To == _callsign;
@@ -727,7 +733,8 @@ internal sealed partial class HfJs8View : UserControl
         }
         if (incoming.Command is not ("" or "MSG") && !(publicChat && incoming.Command == "CQ")) return false;
         if (incoming.Text.Length == 0) return false;
-        if (_store.RecordJs8Received(incoming, publicChat ? HfMessageFormat.Js8Public : HfMessageFormat.Js8Direct, unread) is not { } message) return false;
+        if (_store.RecordJs8Received(incoming, publicChat ? HfMessageFormat.Js8Public : HfMessageFormat.Js8Direct,
+            unread, deliveryId) is not { } message) return false;
         if (message.Unread) RefreshUnread();
         if (notify)
         {
@@ -748,7 +755,7 @@ internal sealed partial class HfJs8View : UserControl
         };
     }
 
-    private async Task SendAsync(bool publicChat, bool viaRelay = false)
+    private async Task SendAsync(bool publicChat, bool viaRelay = false, bool confirmed = false)
     {
         var draft = publicChat ? _broadcastDraft : _draft;
         string to = publicChat ? _settings.PublicGroup : HfStation.Call(_destination.Text);
@@ -756,7 +763,16 @@ internal sealed partial class HfJs8View : UserControl
         string body = draft.Text.Trim().ToUpperInvariant();
         string command = Js8CallClient.Compose(to, body, publicChat, viaRelay ? _settings.Relay : null);
         var format = viaRelay ? HfMessageFormat.Js8Relay : publicChat ? HfMessageFormat.Js8Public : HfMessageFormat.Js8Direct;
-        if (await SubmitAsync(command, to, body, format, ackPeer: viaRelay ? _settings.Relay : null))
+        string? deliveryId = null;
+        if (confirmed)
+        {
+            if (!CommandLinkReady(to)) { SetStatus("Check the Command link before sending, or send standard JS8."); return; }
+            if (body.Length > HfCommandDelivery.MaxTextLength)
+                throw new ArgumentException($"Confirmed messages support up to {HfCommandDelivery.MaxTextLength} characters.");
+            deliveryId = HfCommandDelivery.NewId();
+            command = HfCommandDelivery.Compose(to, "MSG", deliveryId, body);
+        }
+        if (await SubmitAsync(command, to, body, format, ackPeer: viaRelay ? _settings.Relay : null, deliveryId: deliveryId))
         {
             draft.Clear();
             SaveDrafts();
@@ -785,11 +801,20 @@ internal sealed partial class HfJs8View : UserControl
             SetStatus($"Switch to {message.From} to resend this message.");
             return;
         }
-        string command = Js8CallClient.Compose(message.To, message.Text, publicMessage: false);
+        if (message.Js8DeliveryId is not null && (!NativeReady || !CommandLinkReady(message.To)))
+        {
+            SetStatus($"Check the Command link with {message.To} before resending this message.");
+            return;
+        }
+        string command = message.Js8DeliveryId is { } deliveryId
+            ? HfCommandDelivery.Compose(message.To, "MSG", deliveryId, message.Text)
+            : Js8CallClient.Compose(message.To, message.Text, publicMessage: false);
         if (!ConfirmTransmission(command, resend: true)) return;
         if (NativeReady)
         {
-            if (CanSendNative) await SubmitNativeMessageAsync(command, message.To, message.Text, message.Format, resend: message.Id);
+            if (CanSendNative && (message.Js8DeliveryId is null || CommandLinkReady(message.To)))
+                await SubmitNativeMessageAsync(command, message.To, message.Text, message.Format, resend: message.Id,
+                    deliveryId: message.Js8DeliveryId);
             return;
         }
         await SendWhenIdleAsync(null, "Resend", (client, token) => _store.SubmitJs8Async(
@@ -798,14 +823,14 @@ internal sealed partial class HfJs8View : UserControl
     }
 
     internal async Task SubmitNativeMessageAsync(string command, string to, string body, HfMessageFormat format,
-        string? ackPeer = null, Guid? resend = null)
+        string? ackPeer = null, Guid? resend = null, string? deliveryId = null)
     {
         var (station, executable) = PrepareNativeTransmit();
         _sending = true;
         try
         {
             await _store.SubmitJs8Async(_callsign, to, body, format, () => SendNativeAsync(command, station, executable),
-                dialHz: station.DialHz, ackPeer: ackPeer, resend: resend);
+                dialHz: station.DialHz, ackPeer: ackPeer, resend: resend, deliveryId: deliveryId);
             if (!_txHalted) SetStatus("Transmission finished. Receiving.");
         }
         finally
@@ -830,12 +855,14 @@ internal sealed partial class HfJs8View : UserControl
         MessageBox.Show(this, $"{(resend ? "Resend" : "Transmit")} as {_callsign}?\n\n{command}", "HFLink TX confirmation",
             MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
 
-    private async Task<bool> SubmitAsync(string command, string to, string body, HfMessageFormat format, string? ackPeer = null)
+    private async Task<bool> SubmitAsync(string command, string to, string body, HfMessageFormat format,
+        string? ackPeer = null, string? deliveryId = null)
     {
         if (NativeReady)
         {
-            if (!CanSendNative || !ConfirmTransmission(command) || !CanSendNative) return false;
-            await SubmitNativeMessageAsync(command, to, body, format, ackPeer);
+            if (!CanSendNative || !ConfirmTransmission(command) || !CanSendNative ||
+                deliveryId is not null && !CommandLinkReady(to)) return false;
+            await SubmitNativeMessageAsync(command, to, body, format, ackPeer, deliveryId: deliveryId);
             return true;
         }
         if (_txHalted || _sending || _client is not { } client || _lifetime is null || _callsign.Length == 0) return false;
@@ -1139,6 +1166,7 @@ internal sealed partial class HfJs8View : UserControl
         HfLinkTheme.Apply(dialog);
         if (dialog.ShowDialog(this) != DialogResult.OK || _nativeTx is not null || _activity.Text == "TX active") return;
         ClearNativeAcknowledgements();
+        ClearCommandLinks();
         int hz = (int)(frequency.Value * 1_000_000);
         var changed = _settings with { Station = station with { DialHz = hz } };
         _store.SaveJs8Settings(changed);
@@ -1291,7 +1319,13 @@ internal sealed partial class HfJs8View : UserControl
         bool relay = available && _settings.Relay.Length > 0 && _settings.Relay != _callsign;
         _target.Visible = inbox || publicChat;
         bool commandDestination = Js8CallClient.TryCall(_destination.Text, out string call) && _commandContacts.Contains(call);
-        _target.Text = publicChat ? $"To {_settings.PublicGroup}" : commandDestination ? "To (Command)" : "To";
+        bool commandReady = commandDestination && CommandLinkReady(call);
+        _target.Text = publicChat ? $"To {_settings.PublicGroup}" : commandReady ? "To (Command ready)" :
+            commandDestination ? "To (Command)" : "To";
+        _checkCommandLink.Visible = _sendConfirmed.Visible = inbox && commandDestination;
+        _checkCommandLink.Enabled = CanSendNative && commandDestination && call != _callsign;
+        _sendConfirmed.Enabled = CanSendNative && commandReady && _draft.Text.Trim().Length > 0;
+        _send.Text = inbox && commandDestination ? "Send standard JS8…" : "Send direct…";
         _repeatBroadcast.Enabled = _broadcastTimer.Enabled || available && _settings.BroadcastSchedule is not null;
         _repeatBroadcast.Text = _broadcastTimer.Enabled ? "Stop repeat" : "Start repeat…";
         _heartbeatButton.Enabled = _heartbeatTimer.Enabled || available && _settings.Station is not null;
@@ -1364,7 +1398,7 @@ internal sealed partial class HfJs8View : UserControl
         _chatRows.SetItems((query.Length == 0 ? rows : rows.Take(_bandRowsToShow)).ToArray());
     }
 
-    private void SaveCommandContact(string callsign, bool enabled)
+    internal void SaveCommandContact(string callsign, bool enabled)
     {
         try
         {

@@ -13,7 +13,7 @@ internal sealed partial class HfJs8View
     private readonly List<NativeMessage> _nativeMessages = [];
     private readonly Queue<NativeAcknowledgement> _nativeAcknowledgements = new();
     private readonly System.Windows.Forms.Timer _nativeAckTimer = new() { Interval = 250 };
-    private sealed record NativeAcknowledgement(string From, string To, int Dial, int Offset, int Speed, DateTimeOffset Expires);
+    private sealed record NativeAcknowledgement(string Command, string To, int Dial, int Offset, int Speed, DateTimeOffset Expires);
     internal int PendingNativeAcknowledgements => _nativeAcknowledgements.Count;
     private sealed class NativeMessage(int offset, DateTimeOffset slot, string header)
     {
@@ -86,6 +86,7 @@ internal sealed partial class HfJs8View
             _activity.Text = "";
             if (!IsDisposed) ShowRxPeak(null);
             ClearNativeAcknowledgements();
+            ClearCommandLinks();
             StopSchedules();
             if (!IsDisposed && !Disposing && IsHandleCreated) BeginInvoke(() => SetActions());
         }
@@ -94,6 +95,7 @@ internal sealed partial class HfJs8View
     private async Task StopNativeModemAsync()
     {
         ClearNativeAcknowledgements();
+        ClearCommandLinks();
         await CancelNativeTransmitAsync();
         if (_nativeRxStop is null) return;
         await _nativeRxStop.CancelAsync();
@@ -235,11 +237,17 @@ internal sealed partial class HfJs8View
 
     private void QueueNativeAcknowledgement(string from, Js8StationSettings station, int offset)
     {
-        if (_txHalted || _nativeAcknowledgements.Count >= 8) return;
+        if (QueueNativeReply($"{from} ACK", station, offset))
+            SetStatus($"Message received from {from}. ACK queued.");
+    }
+
+    private bool QueueNativeReply(string command, Js8StationSettings station, int offset)
+    {
+        if (_txHalted || _nativeAcknowledgements.Count >= 8) return false;
         var expires = DateTimeOffset.UtcNow.AddSeconds(2 * new Js8ReceiveSlots(station.Speed).PeriodSeconds);
-        _nativeAcknowledgements.Enqueue(new(from, station.Callsign, station.DialHz, offset, station.Speed, expires));
-        SetStatus($"Message received from {from}. ACK queued.");
+        _nativeAcknowledgements.Enqueue(new(command, station.Callsign, station.DialHz, offset, station.Speed, expires));
         if (_connectAllowed) _nativeAckTimer.Start();
+        return true;
     }
 
     private void ClearNativeAcknowledgements()
@@ -264,7 +272,7 @@ internal sealed partial class HfJs8View
 
         _nativeAcknowledgements.Dequeue();
         if (_nativeAcknowledgements.Count == 0) _nativeAckTimer.Stop();
-        await SendNativeAutomaticAsync($"{acknowledgement.From} ACK", acknowledgement.Offset);
+        await SendNativeAutomaticAsync(acknowledgement.Command, acknowledgement.Offset);
     }
 
     private async Task SendNativeAutomaticAsync(string command, int? replyOffset = null)
@@ -274,7 +282,7 @@ internal sealed partial class HfJs8View
             var (station, executable) = PrepareNativeTransmit();
             if (replyOffset is >= 100 and <= 3500) station = station with { Offset = replyOffset.Value };
             await SendNativeAsync(command, station, executable);
-            if (replyOffset.HasValue && !_txHalted) SetStatus("ACK transmitted. Receiving.");
+            if (replyOffset.HasValue && !_txHalted) SetStatus("Automatic reply transmitted. Receiving.");
         }
         catch (Exception error) when (error is IOException or OperationCanceledException or InvalidOperationException or
             ArgumentException or TimeoutException or UnauthorizedAccessException or Win32Exception or

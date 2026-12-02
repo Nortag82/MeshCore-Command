@@ -140,6 +140,29 @@ internal static class Js8CallChecks
             await reopened.SubmitJs8Async("M0ABC", "G3XYZ", "SECOND", HfMessageFormat.Js8Direct, () => Task.CompletedTask);
             Check(reopened.AcknowledgeJs8(ack with { From = "G3XYZ" }, null) is null,
                 "A bare ACK cannot distinguish two outstanding messages to the same station");
+
+            const string firstId = "1234ABCD0001", secondId = "1234ABCD0002";
+            Check(HfCommandDelivery.Parse(new("G1XYZ", "M0ABC", $"HFLC1 MSG {firstId} DELIVER ME", "MSG", ack.Time, null))
+                == ("MSG", firstId, "DELIVER ME"), "Command delivery parses the readable wire format");
+            await reopened.SubmitJs8Async("M0ABC", "G1XYZ", "ONE", HfMessageFormat.Js8Direct, () => Task.CompletedTask,
+                dialHz: 7_078_000, deliveryId: firstId);
+            await reopened.SubmitJs8Async("M0ABC", "G1XYZ", "TWO", HfMessageFormat.Js8Direct, () => Task.CompletedTask,
+                dialHz: 7_078_000, deliveryId: secondId);
+            var receipt = ack with { Time = DateTimeOffset.UtcNow.AddSeconds(5), Command = "MSG", Text = $"HFLC1 RECEIVED {secondId}" };
+            var restarted = new HfLink(database);
+            Check(restarted.AcknowledgeJs8(ack, 7_078_000) is null &&
+                restarted.AcknowledgeJs8Delivery(receipt with { From = "G2XYZ" }, 7_078_000, secondId) is null &&
+                restarted.AcknowledgeJs8Delivery(receipt, 14_078_000, secondId) is null &&
+                restarted.AcknowledgeJs8Delivery(receipt, 7_078_000, secondId) is { Text: "TWO", Status: HfStatus.Delivered } &&
+                restarted.Js8InboxMessages().Single(message => message.Js8DeliveryId == firstId).Status == HfStatus.Submitted,
+                "Delivery receipts survive restart and identify only one message from the correct station and band");
+            var deliveredMessage = new Js8Received("G1XYZ", "M0ABC", "DELIVER ME", "MSG", receipt.Time, null);
+            Check(restarted.RecordJs8Received(deliveredMessage, HfMessageFormat.Js8Direct, unread: true, deliveryId: firstId) is not null &&
+                restarted.RecordJs8Received(deliveredMessage with { Time = receipt.Time.AddMinutes(1) },
+                    HfMessageFormat.Js8Direct, unread: true, deliveryId: firstId) is null &&
+                restarted.HasJs8Delivery(deliveredMessage, firstId) &&
+                !restarted.HasJs8Delivery(deliveredMessage with { Text = "CHANGED" }, firstId),
+                "Retransmission supports repeating the receipt without creating a second Inbox entry");
         }
         finally
         {

@@ -9,12 +9,18 @@ Open **HFLink → Settings** to select the callsign, grid and radio audio device
 
 - **Inbox** shows directed messages received by HFLink. To send, enter a callsign and message, press **Enter** or select **Send direct…**, and confirm.
 - **Contacts** lists stations HFLink hears and shows their last-heard times, available signal reports and reported Maidenhead locators. The map beside the list includes a built-in offline world basemap with country boundaries and names. Select a callsign to centre its approximate Maidenhead location. The map also shows the country or territory when the centre of that grid square falls on mapped land. Choose **Show all on map** to fit all located contacts. Use **Online map** for OpenStreetMap tiles or **Offline map** to return to the bundled world map. If you have a regional offline map selected in Command, turn it on using the HFLink map’s layer control while offline. Contacts without a locator still appear in the list. Choose **Message station** to address the selected callsign.
-- Tick **Command contact** in a callsign’s row when you know they use MeshCore Command. Leave it unticked for a JS8Call contact. HFLink saves the choice with the callsign. Current messages still use standard JS8, including messages to Command contacts.
+- Tick **Command contact** in a callsign’s row when you know they use MeshCore Command. HFLink saves the choice with the callsign. **Send standard JS8** remains available for any contact.
 - **Awaiting ACK** means HFLink sent the message and is listening for an acknowledgement.
 - With **Allow HFLink to acknowledge incoming messages** enabled, HFLink queues an ACK as soon as it receives and saves a complete direct JS8 message with a valid checksum. The ACK uses the caller’s audio offset when possible. It can go out while the message is still unread.
 - If the standalone JS8Call app is open, HFLink blocks transmission and keeps your draft or the prior status of a message you tried to resend. Close JS8Call before trying again.
 - **Delete message…** removes the selected entry from local HFLink history after confirmation.
 - If this PC has old Mercury or original HFLink messages, open **Settings → Legacy message archive…** to view them.
+
+### Confirmed messages between Command contacts
+
+Both stations must mark each other as a **Command contact** and match band and JS8 speed. On the receiving station, enable **Allow HFLink to acknowledge incoming messages**. Select the station in Inbox or Contacts, then click **Check Command link…**. Once that station answers, **Send confirmed…** is available for 20 minutes on that band and speed. Confirmed messages support up to 32 characters.
+
+The receiver sends a receipt carrying the message ID after it saves the full text. An exact receipt changes only its matching Outbox entry to **Sent and Received**. **Resend** reuses the ID so the receiver can send the receipt again without another Inbox entry. Recheck the link after restarting HFLink if you need to resend. Automatic retransmission and retries of individual fragments are outside this first version.
 
 ## Chat
 
