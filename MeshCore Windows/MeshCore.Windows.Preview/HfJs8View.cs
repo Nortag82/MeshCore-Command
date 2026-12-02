@@ -266,6 +266,12 @@ internal sealed partial class HfJs8View : UserControl
         };
         _inboxRows.CurrentCellChanged += (_, _) => _inboxBody.Text = _inboxRows.SelectedItem?.Text ?? "";
         _inboxRows.CellClick += (_, args) => { if (args.RowIndex >= 0) ReadSelectedInboxMessage(); };
+        _inboxRows.CellDoubleClick += (_, args) =>
+        {
+            if (args.ColumnIndex < 0 || args.ColumnIndex == resendColumn.Index ||
+                _inboxRows.ItemAt(args.RowIndex) is not { } message) return;
+            ShowMessageReader(message.Text, $"{message.From} → {message.To} · {message.Created.ToLocalTime():g}");
+        };
         _inboxRows.KeyUp += (_, args) =>
         {
             if (args.KeyCode is Keys.Up or Keys.Down or Keys.PageUp or Keys.PageDown or Keys.Home or Keys.End or Keys.Enter)
@@ -283,6 +289,11 @@ internal sealed partial class HfJs8View : UserControl
         _broadcastTimer.Tick += async (_, _) => await RepeatBroadcastAsync();
         _heartbeatTimer.Tick += async (_, _) => await SendHeartbeatAsync();
         _chatRows.Name = "hfLinkChat";
+        _chatRows.CellDoubleClick += (_, args) =>
+        {
+            if (args.ColumnIndex >= 0 && _chatRows.ItemAt(args.RowIndex) is { } row)
+                ShowMessageReader(row.Text, $"{row.Time.ToLocalTime():g} · {row.Kind}");
+        };
         var earlier = Button("Show earlier activity", () =>
         {
             _bandRowsToShow += BandActivityLimit;
@@ -1400,6 +1411,45 @@ internal sealed partial class HfJs8View : UserControl
         var row = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
         row.Controls.AddRange(controls);
         return row;
+    }
+
+    private void ShowMessageReader(string text, string details)
+    {
+        using var reader = CreateMessageReader(text, details);
+        reader.ShowDialog(this);
+    }
+
+    internal Form CreateMessageReader(string text, string details)
+    {
+        var reader = new Form
+        {
+            Text = "HFLink message", Font = Font, AutoScaleMode = AutoScaleMode.Font,
+            StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(720, 360),
+            MinimumSize = new Size(420, 260), ShowInTaskbar = false
+        };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding(12) };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        var body = new TextBox
+        {
+            Name = "hfLinkMessageReaderBody", AccessibleName = "Full message", Dock = DockStyle.Fill,
+            Multiline = true, ReadOnly = true, WordWrap = true, ScrollBars = ScrollBars.Vertical, Text = text
+        };
+        var close = new HfLinkTheme.ActionButton
+        {
+            Text = "Close", AutoSize = true, Anchor = AnchorStyles.Right, DialogResult = DialogResult.Cancel
+        };
+        layout.Controls.Add(new Label { Text = details, AutoSize = true }, 0, 0);
+        layout.Controls.Add(body, 0, 1);
+        layout.Controls.Add(close, 0, 2);
+        reader.Controls.Add(layout);
+        reader.CancelButton = close;
+        reader.ActiveControl = body;
+        body.Select(0, 0);
+        HfLinkTheme.Apply(reader);
+        return reader;
     }
 
     private void ShowLegacyHistory(IWin32Window owner)

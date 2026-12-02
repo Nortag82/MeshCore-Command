@@ -1118,6 +1118,14 @@ internal sealed class PreviewWindow : Form
 
     private static async Task<bool> CheckJs8HfLinkAsync(HfJs8View view, string dataDirectory)
     {
+        string longMessage = string.Concat(Enumerable.Repeat("PART OF A LONG MESSAGE ", 20)) + "… FINAL FRAME";
+        using (var reader = view.CreateMessageReader(longMessage, "Band activity"))
+        {
+            if (reader.Controls.Find("hfLinkMessageReaderBody", true).SingleOrDefault() is not TextBox
+                { Multiline: true, ReadOnly: true, WordWrap: true, ScrollBars: ScrollBars.Vertical } readerBody ||
+                readerBody.Text != longMessage || reader.CancelButton is null)
+                return false;
+        }
         if (!CheckLabPttLease() || !CheckNativeTransmitAudio() || !HfJs8View.ValidNativeChecksum("HELLO 80 M TEST", "OU-") ||
             HfJs8View.ValidNativeChecksum("HELLO 80 M TES", "OU-")) return false;
         bool nativeDecoder = Js8PhyLab.Executable() is not null;
