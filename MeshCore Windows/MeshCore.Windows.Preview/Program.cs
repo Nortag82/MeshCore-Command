@@ -1257,7 +1257,8 @@ internal sealed class PreviewWindow : Form
             view.Controls.Find("hfLinkChat", true).SingleOrDefault() is not DataGridView band ||
             view.Controls.Find("hfLinkHeartbeat", true).SingleOrDefault() is not Button { Enabled: false } heartbeat ||
             view.Controls.Find("hfLinkHeartbeatNow", true).SingleOrDefault() is not Button { Enabled: false, Text: "HB Now" } heartbeatNow ||
-            heartbeat.Parent != toolbarBand.Parent || heartbeatNow.Parent != toolbarBand.Parent ||
+            view.Controls.Find("hfLinkCq", true).SingleOrDefault() is not Button { Enabled: false, Text: "CQ…" } cq ||
+            heartbeat.Parent != toolbarBand.Parent || heartbeatNow.Parent != toolbarBand.Parent || cq.Parent != toolbarBand.Parent ||
             view.Controls.Find("hfLinkHideHeartbeats", true).SingleOrDefault() is not CheckBox hideHeartbeats ||
             view.Controls.Find("hfLinkChatSearch", true).SingleOrDefault() is not Button search ||
             view.Controls.Find("hfLinkChatSearchText", true).SingleOrDefault() is not TextBox searchText)

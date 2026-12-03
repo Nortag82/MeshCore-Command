@@ -94,11 +94,15 @@ internal static class Js8PhyChecks
         var station = new Js8StationSettings("M0ABC", "IO91", device, device, "VOX", "", .2m, 0, 1500, false,
             Info: "ft-450 dipole").Validate();
         string cq = Path.Combine(directory, "cq.wav");
-        int cqFrames = await clean.EncodeMessageAsync(cq, 0, 1500, "G1XYZ", "IO92", "CQ CQ CQ IO92", stop);
+        const string callingStation = "IK0CHU", locator = "JN62AB";
+        string cqCommand = $"@ALLCALL {Js8CallClient.ComposeCq(locator)}";
+        int cqFrames = await clean.EncodeMessageAsync(cq, 0, 1500, callingStation, locator, cqCommand, stop);
+        const string expectedCq = "IK0CHU: @ALLCALL CQ CQ CQ JN62";
         var heardCq = await clean.DecodeWavAsync(cq, 0, 1500, stop);
-        if (cqFrames != 1 || !heardCq.Any(frame => frame.Type == 3 && frame.From == "G1XYZ" &&
-            frame.Text.Trim() == "G1XYZ: @ALLCALL CQ CQ CQ IO92"))
-            throw new InvalidDataException("The native receiver did not recover a complete @ALLCALL CQ.");
+        var stockCq = await stock.DecodeWavAsync(cq, 0, 1500, stop);
+        if (cqFrames != 1 || !heardCq.Any(frame => frame.Type == 3 && frame.From == callingStation && frame.Text.Trim() == expectedCq) ||
+            !stockCq.Any(frame => frame.Type == 3 && frame.From == callingStation && frame.Text.Trim() == expectedCq))
+            throw new InvalidDataException("Both decoders must recover the same complete single-frame @ALLCALL CQ.");
 
         string response = Path.Combine(directory, "cq-response.wav");
         int replyFrames = await clean.EncodeMessageAsync(response, 0, 1500, station.Callsign, station.Grid,

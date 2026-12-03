@@ -28,6 +28,10 @@ Both stations must mark each other as a **Command contact** and match band and J
 
 The receiver sends a receipt carrying the message ID after it saves the full text. An exact receipt changes only its matching Outbox entry to **Sent and Received**. **Resend** reuses the ID so the receiver can send the receipt again without another Inbox entry. Recheck the link after restarting HFLink if you need to resend. Automatic retransmission and retries of individual fragments are outside this first version.
 
+## Calling CQ
+
+Select **CQ…** on the HFLink toolbar and confirm to send one standard JS8 CQ to `@ALLCALL`. HFLink uses the callsign and the first four characters of the Maidenhead locator in **Settings**. For example, JS8Call would display `IK0CHU: @ALLCALL CQ CQ CQ JN62` for station IK0CHU at grid JN62AB. Your CQ appears under **Chat**.
+
 ## Automatic CQ replies
 
 In **HFLink → Settings**, enable **Automatically answer @ALLCALL CQ on this band**. Enter up to 24 characters in **Station info (sent over HF)** and save. HFLink answers general CQs with a directed JS8 reply containing the caller's measured signal report, your grid and any station info you entered. For example, if MM0ZFG calls CQ and MM7MXN hears it at −12 dB, the reply looks like this.

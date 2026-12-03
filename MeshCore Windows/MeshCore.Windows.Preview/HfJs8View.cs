@@ -21,7 +21,7 @@ internal sealed partial class HfJs8View : UserControl
     private readonly Js8PhyLab? _lab;
     private IReadOnlySet<string> _commandContacts;
     private readonly System.Windows.Forms.Timer _broadcastTimer = new(), _heartbeatTimer = new();
-    private readonly Button _heartbeatButton, _heartbeatNow;
+    private readonly Button _heartbeatButton, _heartbeatNow, _cq;
     private sealed record QueueProbe(long Id, TaskCompletionSource<int> Response, System.Windows.Forms.Timer? Timer)
     {
         internal bool Cancelled { get; private set; }
@@ -191,12 +191,15 @@ internal sealed partial class HfJs8View : UserControl
         _heartbeatNow = Button("HB Now", SendHeartbeatNowAsync);
         _heartbeatNow.Name = "hfLinkHeartbeatNow";
         _heartbeatNow.AccessibleDescription = "Send one JS8 heartbeat on the current dial frequency.";
+        _cq = Button("CQ…", SendCqAsync, primary: true);
+        _cq.Name = "hfLinkCq";
+        _cq.AccessibleDescription = "Call CQ to @ALLCALL with the configured station callsign and grid.";
         var title = new Label
         {
             Text = "HFLink", AutoSize = true, Anchor = AnchorStyles.Left,
             Font = new Font("Segoe UI", 14, FontStyle.Bold), Margin = new Padding(8, 0, 14, 0)
         };
-        var toolbar = Row(_back, title, settings, _band, _heartbeatButton, _heartbeatNow, _installJs8,
+        var toolbar = Row(_back, title, settings, _band, _heartbeatButton, _heartbeatNow, _cq, _installJs8,
             _waterfallToggle, _activity, _stopTx, _resumeModem);
         toolbar.Margin = new Padding(0, 0, 0, 5);
         _inboxAlert = Button("New message in HFLink", () =>
@@ -999,6 +1002,14 @@ internal sealed partial class HfJs8View : UserControl
                 () => client.RequestAsync("TX.SEND_MESSAGE", command, token), scheduled: true));
     }
 
+    private async Task SendCqAsync()
+    {
+        if (_settings.Station is not { } station || _activity.Text != "RX") return;
+        const string group = "@ALLCALL";
+        string body = Js8CallClient.ComposeCq(station.Grid);
+        await SubmitAsync($"{group} {body}", group, body, HfMessageFormat.Js8Public);
+    }
+
     private Task SendHeartbeatAsync() => SubmitHeartbeatAsync(_heartbeatTimer);
 
     private Task SendHeartbeatNowAsync() => SubmitHeartbeatAsync(null);
@@ -1394,7 +1405,7 @@ internal sealed partial class HfJs8View : UserControl
         _repeatBroadcast.Text = _broadcastTimer.Enabled ? "Stop repeat" : "Start repeat…";
         _heartbeatButton.Enabled = _heartbeatTimer.Enabled || available && _settings.Station is not null;
         _heartbeatButton.Text = _heartbeatTimer.Enabled ? "Stop heartbeat" : "Start heartbeat…";
-        _heartbeatNow.Enabled = available && _settings.Station is not null && _activity.Text == "RX";
+        _cq.Enabled = _heartbeatNow.Enabled = available && _settings.Station is not null && _activity.Text == "RX";
         _repeatStatus.Visible = _broadcastTimer.Enabled || _heartbeatTimer.Enabled;
         _repeatStatus.Text = string.Join(" · ", new[] {
             _broadcastTimer.Enabled ? $"Broadcast repeat on ({_settings.BroadcastSchedule?.Minutes} min)" : null,

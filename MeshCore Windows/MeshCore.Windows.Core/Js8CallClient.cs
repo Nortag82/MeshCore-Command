@@ -132,6 +132,13 @@ public sealed class Js8CallClient : IDisposable
         return publicMessage ? $"{destination}  {body}" : $"{destination} MSG {body}";
     }
 
+    public static string ComposeCq(string grid)
+    {
+        grid = Maidenhead.Normalize(grid);
+        if (grid.Length < 4) throw new ArgumentException("Set a Maidenhead grid locator before calling CQ.");
+        return $"CQ CQ CQ {grid[..4]}";
+    }
+
     public static string ComposeCqReply(string destination, int snr, Js8StationSettings station)
     {
         string call = HfStation.Call(destination);
