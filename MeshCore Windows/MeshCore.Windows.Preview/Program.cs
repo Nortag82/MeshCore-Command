@@ -1529,6 +1529,8 @@ internal sealed class PreviewWindow : Form
             contactStats.Rows[1].Cells[1].Value as string == "Scotland" &&
             contactStats.Rows[1].Cells[6].Value is 1;
         await fixture.SubmitJs8Async("M0ABC", "G2XYZ", "CHECK AT RELAY", HfMessageFormat.Js8Relay, () => Task.CompletedTask);
+        await fixture.SubmitJs8Async("M0ABC", "G2XYZ", "TU 4 CQ SNR -12 GRID IO91 FT-450 DIPOLE",
+            HfMessageFormat.Js8CqReply, () => Task.CompletedTask, dialHz: 14_078_000);
         tabs.SelectedIndex = 0;
         if (view.Controls.Find("hfLinkChat", true).SingleOrDefault() is not DataGridView chat ||
             view.Controls.Find("hfLinkDeleteBroadcast", true).SingleOrDefault() is not Button deleteBroadcast) return false;
@@ -1538,7 +1540,9 @@ internal sealed class PreviewWindow : Form
             row.Cells[4].Value as string == "Relay TX · Submitted" && row.Cells[5].Value as string == "M0ABC: G2XYZ CHECK AT RELAY");
         bool replyInChat = sentReply is not null && sentReply.Cells[1].Value as string == "14.078000 MHz";
         if (sentReply is not null) chat.CurrentCell = sentReply.Cells[0];
-        bool outgoingHistory = replyInChat && relayInChat && !deleteBroadcast.Enabled;
+        bool cqInChat = chat.Rows.Cast<DataGridViewRow>().Any(row => row.Cells[4].Value as string == "CQ reply TX · Sent" &&
+            row.Cells[5].Value as string == "M0ABC: G2XYZ TU 4 CQ SNR -12 GRID IO91 FT-450 DIPOLE");
+        bool outgoingHistory = replyInChat && relayInChat && cqInChat && !deleteBroadcast.Enabled;
         await ReturnToRadioAsync();
         return outgoingHistory && stats && cqReply && delivered && decodedNative && partialDidNotAck && acknowledgedWhileUnread && invalidDidNotAck &&
             requiresLinkCheck && commandReceipt && statisticsMatch;

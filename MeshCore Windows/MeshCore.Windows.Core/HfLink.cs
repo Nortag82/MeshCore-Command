@@ -297,7 +297,9 @@ public sealed class HfLink
         try
         {
             await send();
-            FinishJs8Submission(message.Id, HfStatus.Submitted, "Submitted to JS8Call for transmission.");
+            if (format == HfMessageFormat.Js8CqReply)
+                FinishJs8Submission(message.Id, HfStatus.Sent, "Automatic CQ reply transmitted.");
+            else FinishJs8Submission(message.Id, HfStatus.Submitted, "Submitted to JS8Call for transmission.");
         }
         catch
         {
@@ -604,7 +606,7 @@ public sealed class HfLink
     }
 
     public IReadOnlyList<HfMessage> Js8ChatMessages() =>
-        Messages(-1, [HfMessageFormat.Js8Public, HfMessageFormat.Js8Direct, HfMessageFormat.Js8Relay],
+        Messages(-1, [HfMessageFormat.Js8Public, HfMessageFormat.Js8Direct, HfMessageFormat.Js8Relay, HfMessageFormat.Js8CqReply],
             filterLegacyReports: false, chatView: true);
 
     public IReadOnlyList<HfMessage> Js8InboxMessages() =>

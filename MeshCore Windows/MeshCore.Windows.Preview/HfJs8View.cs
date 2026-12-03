@@ -59,6 +59,7 @@ internal sealed partial class HfJs8View : UserControl
             { Incoming: true } => "Public RX",
             { Format: HfMessageFormat.Js8Public } sent => $"Public TX · {sent.Status}",
             { Format: HfMessageFormat.Js8Relay } sent => $"Relay TX · {sent.Status}",
+            { Format: HfMessageFormat.Js8CqReply } sent => $"CQ reply TX · {sent.Status}",
             { } sent => $"Direct TX · {MessageStatus(sent)}",
             _ => "Band"
         };
@@ -863,9 +864,10 @@ internal sealed partial class HfJs8View : UserControl
     }
 
     internal async Task SubmitNativeMessageAsync(string command, string to, string body, HfMessageFormat format,
-        string? ackPeer = null, Guid? resend = null, string? deliveryId = null)
+        string? ackPeer = null, Guid? resend = null, string? deliveryId = null, int? txOffset = null)
     {
         var (station, executable) = PrepareNativeTransmit();
+        if (txOffset is >= 100 and <= 3500) station = station with { Offset = txOffset.Value };
         _sending = true;
         try
         {
@@ -1423,7 +1425,7 @@ internal sealed partial class HfJs8View : UserControl
 
     private void SetStatus(string text) { if (!IsDisposed) _status.Text = text; }
 
-    private TabPage MessageTab(HfMessageFormat format) => format == HfMessageFormat.Js8Public ? _chat : _inbox;
+    private TabPage MessageTab(HfMessageFormat format) => format is HfMessageFormat.Js8Public or HfMessageFormat.Js8CqReply ? _chat : _inbox;
 
     private void MarkRowsDirty(params TabPage[] tabs)
     {

@@ -18,7 +18,7 @@ internal sealed partial class HfJs8View
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     internal bool ReplyToCq { get; set; }
     private readonly System.Windows.Forms.Timer _nativeAckTimer = new() { Interval = 250 };
-    private sealed record NativeAcknowledgement(string Command, string To, int Dial, int Offset, int Speed, DateTimeOffset Expires, bool IsCq);
+    private sealed record NativeAcknowledgement(string Command, string To, int Dial, int Offset, int Speed, DateTimeOffset Expires, string? CqRecipient);
     internal int PendingNativeAcknowledgements => _nativeAcknowledgements.Count;
     private sealed class NativeMessage(int offset, DateTimeOffset slot, string header)
     {
@@ -258,7 +258,7 @@ internal sealed partial class HfJs8View
             _recentCqReplies.Remove(old.Key);
         if (_recentCqReplies.ContainsKey(call)) return;
 
-        if (!QueueNativeReply(Js8CallClient.ComposeCqReply(call, snr, station), station, offset, isCq: true)) return;
+        if (!QueueNativeReply(Js8CallClient.ComposeCqReply(call, snr, station), station, offset, cqRecipient: call)) return;
         _nextCqReply = now.AddMinutes(1);
         _recentCqReplies[call] = now.AddMinutes(10);
         SetStatus($"CQ reply queued for {call}.");
@@ -270,11 +270,11 @@ internal sealed partial class HfJs8View
             SetStatus($"Message received from {from}. ACK queued.");
     }
 
-    private bool QueueNativeReply(string command, Js8StationSettings station, int offset, bool isCq = false)
+    private bool QueueNativeReply(string command, Js8StationSettings station, int offset, string? cqRecipient = null)
     {
         if (_txHalted || _nativeAcknowledgements.Count >= 8) return false;
         var expires = DateTimeOffset.UtcNow.AddSeconds(2 * new Js8ReceiveSlots(station.Speed).PeriodSeconds);
-        _nativeAcknowledgements.Enqueue(new(command, station.Callsign, station.DialHz, offset, station.Speed, expires, isCq));
+        _nativeAcknowledgements.Enqueue(new(command, station.Callsign, station.DialHz, offset, station.Speed, expires, cqRecipient));
         if (_connectAllowed) _nativeAckTimer.Start();
         return true;
     }
@@ -290,7 +290,7 @@ internal sealed partial class HfJs8View
         while (_nativeAcknowledgements.TryPeek(out var pending) &&
             (pending.Expires <= DateTimeOffset.UtcNow ||
              _settings.Station is not { } station ||
-             (pending.IsCq ? !ReplyToCq : !station.AutoReply) ||
+             (pending.CqRecipient is not null ? !ReplyToCq : !station.AutoReply) ||
              pending.Dial != station.DialHz || pending.Speed != station.Speed || pending.To != station.Callsign))
             _nativeAcknowledgements.Dequeue();
         if (!_nativeAcknowledgements.TryPeek(out var acknowledgement))
@@ -302,21 +302,30 @@ internal sealed partial class HfJs8View
 
         _nativeAcknowledgements.Dequeue();
         if (_nativeAcknowledgements.Count == 0) _nativeAckTimer.Stop();
-        await SendNativeAutomaticAsync(acknowledgement.Command, acknowledgement.Offset);
+        await SendNativeAutomaticAsync(acknowledgement.Command, acknowledgement.Offset, acknowledgement.CqRecipient);
     }
 
-    private async Task SendNativeAutomaticAsync(string command, int? replyOffset = null)
+    private async Task SendNativeAutomaticAsync(string command, int? replyOffset = null, string? cqRecipient = null)
     {
         try
         {
-            var (station, executable) = PrepareNativeTransmit();
-            if (replyOffset is >= 100 and <= 3500) station = station with { Offset = replyOffset.Value };
-            await SendNativeAsync(command, station, executable);
+            if (cqRecipient is not null)
+            {
+                string body = command[cqRecipient.Length..].TrimStart();
+                await SubmitNativeMessageAsync(command, cqRecipient, body, HfMessageFormat.Js8CqReply, txOffset: replyOffset);
+            }
+            else
+            {
+                var (station, executable) = PrepareNativeTransmit();
+                if (replyOffset is >= 100 and <= 3500) station = station with { Offset = replyOffset.Value };
+                await SendNativeAsync(command, station, executable);
+            }
+
             if (replyOffset.HasValue && !_txHalted) SetStatus("Automatic reply transmitted. Receiving.");
         }
         catch (Exception error) when (error is IOException or OperationCanceledException or InvalidOperationException or
             ArgumentException or TimeoutException or UnauthorizedAccessException or Win32Exception or
-            System.Runtime.InteropServices.COMException or JsonException)
+            System.Runtime.InteropServices.COMException or JsonException or Microsoft.Data.Sqlite.SqliteException)
         {
             if (!_txHalted) SetStatus(error.Message);
         }

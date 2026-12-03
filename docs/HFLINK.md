@@ -34,7 +34,7 @@ Select **CQ…** on the HFLink toolbar and confirm to send one standard JS8 CQ t
 
 ## Automatic CQ replies
 
-In **HFLink → Settings**, enable **Automatically answer @ALLCALL CQ on this band**. Enter up to 24 characters in **Station info (sent over HF)** and save. HFLink answers general CQs with a directed JS8 reply containing the caller's measured signal report, your grid and any station info you entered. For example, if MM0ZFG calls CQ and MM7MXN hears it at −12 dB, the reply looks like this.
+In **HFLink → Settings**, enable **Automatically answer @ALLCALL CQ on this band**. Enter up to 24 characters in **Station info (sent over HF)** and save. HFLink answers general CQs with a directed JS8 reply containing the caller's measured signal report, your grid and any station info you entered. **Chat** shows the full outgoing text as **CQ reply TX**. For example, if MM0ZFG calls CQ and MM7MXN hears it at −12 dB, the reply looks like this.
 
 ```text
 MM7MXN: MM0ZFG TU 4 CQ SNR -12 GRID IO75 FT-450 DIPOLE
