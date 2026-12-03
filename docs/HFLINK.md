@@ -24,6 +24,16 @@ Both stations must mark each other as a **Command contact** and match band and J
 
 The receiver sends a receipt carrying the message ID after it saves the full text. An exact receipt changes only its matching Outbox entry to **Sent and Received**. **Resend** reuses the ID so the receiver can send the receipt again without another Inbox entry. Recheck the link after restarting HFLink if you need to resend. Automatic retransmission and retries of individual fragments are outside this first version.
 
+## Automatic CQ replies
+
+In **HFLink → Settings**, enable **Automatically answer @ALLCALL CQ on this band**. Enter up to 24 characters in **Station info (sent over HF)** and save. HFLink answers general CQs with a directed JS8 reply containing the caller's measured signal report, your grid and any station info you entered. For example, if MM0ZFG calls CQ and MM7MXN hears it at −12 dB, the reply looks like this.
+
+```text
+MM7MXN: MM0ZFG TU 4 CQ SNR -12 GRID IO75 FT-450 DIPOLE
+```
+
+CQ replies run while the modem is listening, including when you return to the board view. HFLink queues at most one CQ reply per minute and one per callsign every ten minutes. Enable the option again after changing the band in HFLink, stopping the modem or restarting MeshCore Command. Station info is saved.
+
 ## Chat
 
 Open **Chat** in HFLink to start a broadcast draft. Type the message, select **Broadcast…** or press **Enter**, and confirm. HFLink sends your callsign and text addressed to the group shown beside the composer. The default is `@ALLCALL`. You can set a shared group in **HFLink → Settings**. An ordinary broadcast does not request an acknowledgement.

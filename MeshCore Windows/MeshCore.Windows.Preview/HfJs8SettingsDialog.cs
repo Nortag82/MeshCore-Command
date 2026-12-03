@@ -25,8 +25,9 @@ internal sealed class HfJs8SettingsDialog : Form
     private static readonly Speed[] Speeds = [new(0, "Normal"), new(4, "Slow"), new(1, "Fast"), new(2, "Turbo"), new(8, "Ultra")];
     internal static string SpeedName(int speed) => Speeds.Single(item => item.Value == speed).Name;
     internal Js8LinkSettings Settings { get; private set; }
+    internal bool ReplyToCq { get; private set; }
 
-    internal HfJs8SettingsDialog(Js8LinkSettings settings, Action<IWin32Window>? openArchive = null)
+    internal HfJs8SettingsDialog(Js8LinkSettings settings, Action<IWin32Window>? openArchive = null, bool replyToCq = false)
     {
         Settings = settings;
         var station = settings.Station;
@@ -80,6 +81,10 @@ internal sealed class HfJs8SettingsDialog : Form
         var group = new TextBox { Text = settings.PublicGroup, MaxLength = 9 };
         var relay = new TextBox { Text = settings.Relay, MaxLength = 15 };
         var auto = new CheckBox { Text = "Allow HFLink to acknowledge incoming messages", AutoSize = true, Checked = station?.AutoReply ?? false };
+        var cq = new CheckBox { Name = "hfLinkReplyToCq", Text = "Automatically answer @ALLCALL CQ on this band", AutoSize = true, Checked = replyToCq };
+        dial.ValueChanged += (_, _) => cq.Checked = false;
+        var info = new TextBox { Name = "hfLinkStationInfo", Text = station?.Info ?? "", MaxLength = Js8StationSettings.InfoLimit,
+            PlaceholderText = "Example: FT-450 DIPOLE" };
         var repeatText = new TextBox { Text = settings.BroadcastSchedule?.Text ?? "", MaxLength = 180 };
         var repeatMinutes = new NumericUpDown { Minimum = 1, Maximum = 360, Value = settings.BroadcastSchedule?.Minutes ?? 15 };
         var heartbeatMinutes = new NumericUpDown { Minimum = 1, Maximum = 360, Value = settings.HeartbeatMinutes };
@@ -89,6 +94,7 @@ internal sealed class HfJs8SettingsDialog : Form
             ("PTT method", ptt), ("PTT COM port", serial), ("FT-450 CAT COM port", cat), ("CAT baud rate", baud),
             ("JS8Call band", band), ("Dial frequency (MHz)", dial), ("PTT delay (seconds)", delay), ("JS8 speed", speed),
             ("Transmit audio offset (Hz)", offset), ("Public group", group), ("Inbox relay callsign", relay), ("Automatic replies", auto),
+            ("CQ auto-reply", cq), ("Station info (sent over HF)", info),
             ("Repeat broadcast text", repeatText), ("Repeat interval (minutes)", repeatMinutes), ("Heartbeat interval (minutes)", heartbeatMinutes)
         })
         {
@@ -99,7 +105,7 @@ internal sealed class HfJs8SettingsDialog : Form
             control.AccessibleName = caption;
             layout.Controls.Add(control, 1, row);
         }
-        var note = new Label { Text = "Set frequency and USB mode on the radio. The gfsk8 modem uses VOX, RTS or DTR for TX.\nStart repeating broadcasts from Chat. Heartbeat controls are on the HFLink toolbar.", AutoSize = true, Margin = new Padding(3, 8, 3, 4) };
+        var note = new Label { Text = "Set frequency and USB mode on the radio. The gfsk8 modem uses VOX, RTS or DTR for TX.\nStart repeating broadcasts from Chat. Heartbeat controls are on the HFLink toolbar.\nCQ auto-reply must be enabled again after changing bands, stopping the modem or restarting Command.", AutoSize = true, Margin = new Padding(3, 8, 3, 4) };
         layout.Controls.Add(note);
         layout.SetColumnSpan(note, 2);
         var save = new HfLinkTheme.ActionButton { Text = "Save and start modem", AutoSize = true, Primary = true };
@@ -125,7 +131,8 @@ internal sealed class HfJs8SettingsDialog : Form
                     BroadcastSchedule = string.IsNullOrWhiteSpace(repeatText.Text) ? null : new(repeatText.Text, (int)repeatMinutes.Value),
                     Station = new(call.Text, grid.Text, (input.SelectedItem as Device)?.Id ?? "", (output.SelectedItem as Device)?.Id ?? "",
                         ptt.SelectedItem as string ?? "", serial.Text, delay.Value, ((Speed)speed.SelectedItem!).Value, (int)offset.Value, auto.Checked,
-                        (int)(dial.Value * 1_000_000), cat.Text, (int)baud.SelectedItem!, station?.TxAudioAttenuationDb ?? 0) }).Validate();
+                        (int)(dial.Value * 1_000_000), cat.Text, (int)baud.SelectedItem!, station?.TxAudioAttenuationDb ?? 0, info.Text) }).Validate();
+                ReplyToCq = cq.Checked;
                 DialogResult = DialogResult.OK;
             }
             catch (ArgumentException error) { MessageBox.Show(this, error.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); }

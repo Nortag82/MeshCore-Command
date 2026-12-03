@@ -1290,6 +1290,8 @@ internal sealed class PreviewWindow : Form
                 view.Controls.Find("hfLinkRxAudioLevel", true).SingleOrDefault() is not TrackBar { Enabled: false } ||
                 view.Controls.Find("hfLinkAutoRxAudio", true).SingleOrDefault() is not Button { Enabled: false } ||
                 settingsDialog.Controls.Find("hfLinkTxAudioLevel", true).Length != 0 ||
+                settingsDialog.Controls.Find("hfLinkReplyToCq", true).SingleOrDefault() is not CheckBox { Checked: false } ||
+                settingsDialog.Controls.Find("hfLinkStationInfo", true).SingleOrDefault() is not TextBox { MaxLength: Js8StationSettings.InfoLimit } ||
                 settingsDialog.Controls.Find("hfLinkBandPreset", true).SingleOrDefault() is not ComboBox bands ||
                 settingsDialog.Controls.Find("hfLinkSettingsDial", true).SingleOrDefault() is not NumericUpDown dial ||
                 bands.Items.Count != 12 || bands.SelectedIndex != 6 ||
@@ -1502,9 +1504,35 @@ internal sealed class PreviewWindow : Form
         bool commandReceipt = view.PendingNativeAcknowledgements == 4 &&
             fixture.Js8InboxMessages().SingleOrDefault(row => row.Js8DeliveryId == enhancedId) is
                 { From: "G4XYZ", Text: "CONFIRMED TEXT", Unread: true };
+        bool cqReply = CheckCqReply();
         await ReturnToRadioAsync();
-        return delivered && decodedNative && partialDidNotAck && acknowledgedWhileUnread && invalidDidNotAck &&
+        return cqReply && delivered && decodedNative && partialDidNotAck && acknowledgedWhileUnread && invalidDidNotAck &&
             requiresLinkCheck && commandReceipt && statisticsMatch;
+    }
+
+    private bool CheckCqReply()
+    {
+        // Isolated view uses the same frame assembly and reply queue without opening a radio.
+        using var view = new HfJs8View(_hfLinkTestDirectory!, false, () => Task.CompletedTask, _ => { });
+        var start = DateTimeOffset.UtcNow;
+        void Decode(string from, string to, string text, bool lowConfidence = false)
+        {
+            view.ReceiveNative(new(start, [new("test", 3, 1500, -12, 0, $"{from}: {to} {text}", from, to,
+                LowConfidence: lowConfidence)]), 0);
+            start = start.AddSeconds(15);
+        }
+
+        Decode("G1XYZ", "@ALLCALL", "CQ CQ CQ IO91");
+        if (view.PendingNativeAcknowledgements != 0) return false;
+        view.ReplyToCq = true;
+        Decode("M0ABC", "@ALLCALL", "CQ CQ CQ IO91");
+        Decode("G1XYZ", "@HB", "HEARTBEAT IO91");
+        Decode("G1XYZ", "@ALLCALL", "CQ CQ CQ IO91", lowConfidence: true);
+        Decode("G1XYZ", "@ALLCALL", "CQ HEARD EARLIER");
+        if (view.PendingNativeAcknowledgements != 0) return false;
+        Decode("G1XYZ", "@ALLCALL", "CQ CQ CQ IO91");
+        Decode("G1XYZ", "@ALLCALL", "CQCQCQ IO91");
+        return view.PendingNativeAcknowledgements == 1;
     }
 
     private async Task<bool> CheckHfUnreadAlertsAsync(HfJs8View view)

@@ -1066,12 +1066,19 @@ internal sealed partial class HfJs8View : UserControl
         _rxCalibration = null;
         SetAutoRxAction();
         using var dialog = new HfJs8SettingsDialog(_settings,
-            _store.Messages(1, LegacyFormats).Count > 0 ? ShowLegacyHistory : null);
-        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+            _store.Messages(1, LegacyFormats).Count > 0 ? ShowLegacyHistory : null, ReplyToCq);
+        bool wasReplyingToCq = ReplyToCq;
+        ReplyToCq = false;
+        if (dialog.ShowDialog(this) != DialogResult.OK)
+        {
+            ReplyToCq = wasReplyingToCq && NativeReady && !_txHalted;
+            return;
+        }
         if (_sending || _activity.Text == "TX active") { SetStatus("Wait for transmission to finish before changing HFLink settings."); return; }
         await StopAsync();
         _store.SaveJs8Settings(dialog.Settings);
         _settings = dialog.Settings;
+        ReplyToCq = dialog.ReplyToCq && !_txHalted;
         _lab?.SetStation(_settings.Station);
         RestoreTxAudioLevel();
         _relayMessageId = null;
@@ -1191,6 +1198,8 @@ internal sealed partial class HfJs8View : UserControl
         if (_settings.Station is not { } station || station.DialHz == hz || _sending ||
             _nativeTx is not null || _activity.Text == "TX active" || _lab?.IsTransmitting == true) return;
 
+        bool cqWasEnabled = ReplyToCq;
+        ReplyToCq = false;
         StopSchedules();
         ClearNativeAcknowledgements();
         ClearCommandLinks();
@@ -1202,9 +1211,10 @@ internal sealed partial class HfJs8View : UserControl
         SetActions();
         if (_client is { } client && _lifetime is { } lifetime && _callsign.Length > 0)
             await client.RequestAsync("RIG.SET_FREQ", "", lifetime.Token, dialHz: hz);
-        SetStatus(station.CatPort.Length > 0 && _client is not null
+        string dialStatus = station.CatPort.Length > 0 && _client is not null
             ? $"CAT dial change requested. Confirm {hz / 1_000_000m:0.000000} MHz on the radio."
-            : $"HFLink dial saved. Set the radio to {hz / 1_000_000m:0.000000} MHz.");
+            : $"HFLink dial saved. Set the radio to {hz / 1_000_000m:0.000000} MHz.";
+        SetStatus(cqWasEnabled ? $"{dialStatus} CQ auto-reply turned off." : dialStatus);
         SetActions();
     }
 

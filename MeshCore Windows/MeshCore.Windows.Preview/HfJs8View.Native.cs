@@ -12,8 +12,13 @@ internal sealed partial class HfJs8View
     private Task? _nativeRx, _nativeTx;
     private readonly List<NativeMessage> _nativeMessages = [];
     private readonly Queue<NativeAcknowledgement> _nativeAcknowledgements = new();
+    private static readonly Regex GeneralCq = new(@"\ACQ(?:\s*CQ){0,2}(?:\s+[A-R]{2}[0-9]{2}(?:[A-X]{2})?)?\z");
+    private readonly Dictionary<string, DateTimeOffset> _recentCqReplies = new(StringComparer.Ordinal);
+    private DateTimeOffset _nextCqReply;
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    internal bool ReplyToCq { get; set; }
     private readonly System.Windows.Forms.Timer _nativeAckTimer = new() { Interval = 250 };
-    private sealed record NativeAcknowledgement(string Command, string To, int Dial, int Offset, int Speed, DateTimeOffset Expires);
+    private sealed record NativeAcknowledgement(string Command, string To, int Dial, int Offset, int Speed, DateTimeOffset Expires, bool IsCq);
     internal int PendingNativeAcknowledgements => _nativeAcknowledgements.Count;
     private sealed class NativeMessage(int offset, DateTimeOffset slot, string header)
     {
@@ -84,6 +89,7 @@ internal sealed partial class HfJs8View
         finally
         {
             _callsign = "";
+            ReplyToCq = false;
             _activity.Text = "";
             if (!IsDisposed) ShowRxPeak(null);
             ClearNativeAcknowledgements();
@@ -95,6 +101,7 @@ internal sealed partial class HfJs8View
 
     private async Task StopNativeModemAsync()
     {
+        ReplyToCq = false;
         ClearNativeAcknowledgements();
         ClearCommandLinks();
         await CancelNativeTransmitAsync();
@@ -220,6 +227,7 @@ internal sealed partial class HfJs8View
         if (!match.Success) return;
         string from = match.Groups[1].Value, to = match.Groups[2].Value;
         string body = match.Groups[3].Value.Trim(), command = "";
+        if (to == "@ALLCALL" && GeneralCq.IsMatch(body)) TryReplyToCq(from, offset, snr);
         if (body == "ACK") { command = "ACK"; body = ""; }
         else if (body.StartsWith("MSG ", StringComparison.Ordinal))
         {
@@ -238,17 +246,35 @@ internal sealed partial class HfJs8View
         HandleApiMessage(new("RX.DIRECTED", $"{from}: {envelope} ♢", fields), acknowledgeNative: true);
     }
 
+    private void TryReplyToCq(string from, int offset, int snr)
+    {
+        var now = DateTimeOffset.UtcNow;
+        if (!ReplyToCq || _settings.Station is not { } station || now < _nextCqReply ||
+            _nativeAcknowledgements.Count > 0 || offset is < 100 or > 3500 ||
+            !Js8CallClient.TryCall(from, out string call) || call == station.Callsign)
+            return;
+
+        foreach (var old in _recentCqReplies.Where(entry => entry.Value <= now).ToArray())
+            _recentCqReplies.Remove(old.Key);
+        if (_recentCqReplies.ContainsKey(call)) return;
+
+        if (!QueueNativeReply(Js8CallClient.ComposeCqReply(call, snr, station), station, offset, isCq: true)) return;
+        _nextCqReply = now.AddMinutes(1);
+        _recentCqReplies[call] = now.AddMinutes(10);
+        SetStatus($"CQ reply queued for {call}.");
+    }
+
     private void QueueNativeAcknowledgement(string from, Js8StationSettings station, int offset)
     {
         if (QueueNativeReply($"{from} ACK", station, offset))
             SetStatus($"Message received from {from}. ACK queued.");
     }
 
-    private bool QueueNativeReply(string command, Js8StationSettings station, int offset)
+    private bool QueueNativeReply(string command, Js8StationSettings station, int offset, bool isCq = false)
     {
         if (_txHalted || _nativeAcknowledgements.Count >= 8) return false;
         var expires = DateTimeOffset.UtcNow.AddSeconds(2 * new Js8ReceiveSlots(station.Speed).PeriodSeconds);
-        _nativeAcknowledgements.Enqueue(new(command, station.Callsign, station.DialHz, offset, station.Speed, expires));
+        _nativeAcknowledgements.Enqueue(new(command, station.Callsign, station.DialHz, offset, station.Speed, expires, isCq));
         if (_connectAllowed) _nativeAckTimer.Start();
         return true;
     }
@@ -263,7 +289,8 @@ internal sealed partial class HfJs8View
     {
         while (_nativeAcknowledgements.TryPeek(out var pending) &&
             (pending.Expires <= DateTimeOffset.UtcNow ||
-             _settings.Station is not { AutoReply: true } station ||
+             _settings.Station is not { } station ||
+             (pending.IsCq ? !ReplyToCq : !station.AutoReply) ||
              pending.Dial != station.DialHz || pending.Speed != station.Speed || pending.To != station.Callsign))
             _nativeAcknowledgements.Dequeue();
         if (!_nativeAcknowledgements.TryPeek(out var acknowledgement))

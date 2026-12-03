@@ -35,14 +35,19 @@ public sealed record Js8LinkSettings(int Port = 2442, string PublicGroup = "@ALL
 
 public sealed record Js8StationSettings(string Callsign, string Grid, string Input, string Output, string Ptt,
     string SerialPort, decimal TxDelay, int Speed, int Offset, bool AutoReply,
-    int DialHz = 14_078_000, string CatPort = "", int CatBaud = 4800, int TxAudioAttenuationDb = 0)
+    int DialHz = 14_078_000, string CatPort = "", int CatBaud = 4800, int TxAudioAttenuationDb = 0, string Info = "")
 {
+    public const int InfoLimit = 24;
+
     public Js8StationSettings Validate()
     {
         string callsign = HfStation.Call(Callsign ?? "");
         string grid = Grid?.Trim().ToUpperInvariant() ?? "";
         string serial = SerialPort?.Trim().ToUpperInvariant() ?? "";
         string cat = CatPort?.Trim().ToUpperInvariant() ?? "";
+        string info = Info?.Trim().ToUpperInvariant() ?? "";
+        if (info.Length > InfoLimit || !Regex.IsMatch(info, @"\A[A-Z0-9 .,?!/@+()\-']*\z"))
+            throw new ArgumentException($"Enter up to {InfoLimit} characters of station information using common JS8 punctuation.");
         if (!Regex.IsMatch(grid, @"\A[A-R]{2}[0-9]{2}(?:[A-X]{2})?\z"))
             throw new ArgumentException("Enter a four- or six-character Maidenhead grid locator.");
         if (!IsAudioEndpoint(Input) || !IsAudioEndpoint(Output))
@@ -57,7 +62,7 @@ public sealed record Js8StationSettings(string Callsign, string Grid, string Inp
         if (TxAudioAttenuationDb is < 0 or > 45) throw new ArgumentException("Choose TX audio attenuation between 0 and 45 dB.");
         if (TxDelay is < 0.1m or > 2m || Speed is not (0 or 1 or 2 or 4 or 8) || Offset is < 100 or > 3500)
             throw new ArgumentException("Check the JS8 transmission delay, speed and audio offset.");
-        return this with { Callsign = callsign, Grid = grid, SerialPort = Ptt is "RTS" or "DTR" ? serial : "", CatPort = cat };
+        return this with { Callsign = callsign, Grid = grid, SerialPort = Ptt is "RTS" or "DTR" ? serial : "", CatPort = cat, Info = info };
     }
 
     private static bool IsComPort(string value) => Regex.IsMatch(value, @"\ACOM[1-9][0-9]{0,3}\z");
@@ -125,6 +130,16 @@ public sealed class Js8CallClient : IDisposable
         if (relay is not null) return $"{HfStation.Call(relay)} MSG TO:{destination} {body}";
         // An extra space makes JS8Call encode the body as plain text, even if it starts with a command verb.
         return publicMessage ? $"{destination}  {body}" : $"{destination} MSG {body}";
+    }
+
+    public static string ComposeCqReply(string destination, int snr, Js8StationSettings station)
+    {
+        string call = HfStation.Call(destination);
+        string report = snr.ToString("+00;-00;+00", CultureInfo.InvariantCulture);
+        string body = $"TU 4 CQ SNR {report} GRID {station.Grid}";
+        if (station.Info.Length > 0) body += $" {station.Info}";
+        // A directed free-text reply is received in JS8Call without requesting a message ACK.
+        return $"{call}  {body}";
     }
 
     public static string ComposeHeartbeat(string callsign, string grid)

@@ -85,25 +85,49 @@ internal static class Js8PhyChecks
 
             string message = Path.Combine(directory, $"clean-{mode}.wav");
             int count = await clean.EncodeMessageAsync(message, mode, 1500, "M0ABC", "IO91", "G1XYZ MSG HELLO", stop);
-            byte[] wav = await File.ReadAllBytesAsync(message, stop);
-            int slotBytes = new Js8ReceiveSlots(mode).PeriodSeconds * 12_000 * sizeof(short);
-            if (count < 1 || wav.Length != 44 + count * slotBytes) throw new InvalidDataException("Invalid gfsk8 transmit WAV.");
-            var received = new List<Js8PhyFrame>();
-            for (int index = 0; index < count; index++)
-            {
-                byte[] slot = new byte[44 + slotBytes];
-                wav.AsSpan(0, 44).CopyTo(slot);
-                System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(slot.AsSpan(4), 36 + slotBytes);
-                System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(slot.AsSpan(40), slotBytes);
-                wav.AsSpan(44 + index * slotBytes, slotBytes).CopyTo(slot.AsSpan(44));
-                string slotPath = Path.Combine(directory, $"clean-{mode}-{index}.wav");
-                await File.WriteAllBytesAsync(slotPath, slot, stop);
-                received.AddRange(await stock.DecodeWavAsync(slotPath, mode, 1500, stop));
-            }
+            var received = await DecodeSlotsAsync(stock, message, mode, count, stop);
             if (!received.Any(frame => frame.From == "M0ABC" && frame.To == "G1XYZ") ||
                 !string.Concat(received.Select(frame => frame.Text)).Contains("HELLO", StringComparison.Ordinal))
                 throw new InvalidDataException($"The stock JS8 decoder did not recover the gfsk8 test message in mode {mode}.");
         }
-        Console.WriteLine("gfsk8-modem-clean and the reference JS8Call PHY interoperated offline in all five modes.");
+        const string device = "{0.0.0.00000000}.{01234567-89AB-CDEF-0123-456789ABCDEF}";
+        var station = new Js8StationSettings("M0ABC", "IO91", device, device, "VOX", "", .2m, 0, 1500, false,
+            Info: "ft-450 dipole").Validate();
+        string cq = Path.Combine(directory, "cq.wav");
+        int cqFrames = await clean.EncodeMessageAsync(cq, 0, 1500, "G1XYZ", "IO92", "CQ CQ CQ IO92", stop);
+        var heardCq = await clean.DecodeWavAsync(cq, 0, 1500, stop);
+        if (cqFrames != 1 || !heardCq.Any(frame => frame.Type == 3 && frame.From == "G1XYZ" &&
+            frame.Text.Trim() == "G1XYZ: @ALLCALL CQ CQ CQ IO92"))
+            throw new InvalidDataException("The native receiver did not recover a complete @ALLCALL CQ.");
+
+        string response = Path.Combine(directory, "cq-response.wav");
+        int replyFrames = await clean.EncodeMessageAsync(response, 0, 1500, station.Callsign, station.Grid,
+            Js8CallClient.ComposeCqReply("G1XYZ", -12, station), stop);
+        var receivedReply = await DecodeSlotsAsync(stock, response, 0, replyFrames, stop);
+        string replyText = string.Concat(receivedReply.Where(frame => frame.OffsetHz is > 1490 and < 1510).Select(frame => frame.Text));
+        if (!replyText.StartsWith("M0ABC: G1XYZ", StringComparison.Ordinal) ||
+            !replyText.Contains("TU 4 CQ SNR -12 GRID IO91 FT-450 DIPOLE", StringComparison.Ordinal))
+            throw new InvalidDataException($"The reference JS8Call PHY did not recover the directed CQ reply: {replyText}");
+        Console.WriteLine("gfsk8-modem-clean and the reference JS8Call PHY interoperated offline in all five modes, including a directed Normal-mode CQ reply.");
+    }
+
+    private static async Task<List<Js8PhyFrame>> DecodeSlotsAsync(Js8PhyClient worker, string path, int mode, int count, CancellationToken stop)
+    {
+        byte[] wav = await File.ReadAllBytesAsync(path, stop);
+        int slotBytes = new Js8ReceiveSlots(mode).PeriodSeconds * 12_000 * sizeof(short);
+        if (count < 1 || wav.Length != 44 + count * slotBytes) throw new InvalidDataException("Invalid gfsk8 transmit WAV.");
+        var received = new List<Js8PhyFrame>();
+        string slotPath = Path.ChangeExtension(path, "slot.wav");
+        for (int index = 0; index < count; index++)
+        {
+            byte[] slot = new byte[44 + slotBytes];
+            wav.AsSpan(0, 44).CopyTo(slot);
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(slot.AsSpan(4), 36 + slotBytes);
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(slot.AsSpan(40), slotBytes);
+            wav.AsSpan(44 + index * slotBytes, slotBytes).CopyTo(slot.AsSpan(44));
+            await File.WriteAllBytesAsync(slotPath, slot, stop);
+            received.AddRange(await worker.DecodeWavAsync(slotPath, mode, 1500, stop));
+        }
+        return received;
     }
 }
