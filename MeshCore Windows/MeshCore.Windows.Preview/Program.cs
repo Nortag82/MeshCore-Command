@@ -1240,8 +1240,8 @@ internal sealed class PreviewWindow : Form
             if (labTx.Enabled) return false;
         }
         string[] expectedTabs = nativeDecoder
-            ? ["Chat", "Contacts", "HF Lab", "Inbox"]
-            : ["Chat", "Contacts", "Inbox"];
+            ? ["Chat", "Contacts", "HF Lab", "Inbox", "Stats"]
+            : ["Chat", "Contacts", "Inbox", "Stats"];
         if (nativeDecoder != (view.Controls.Find("hfLinkNativeReceiver", true).SingleOrDefault() is Js8PhyLab) ||
             view.Controls.Find("hfLinkRepeatBroadcast", true).SingleOrDefault() is not Button repeatBroadcast ||
             repeatBroadcast.Enabled ||
@@ -1273,7 +1273,7 @@ internal sealed class PreviewWindow : Form
             if (bandSettings.Js8Settings().Station?.DialHz != hz) return false;
         }
 
-        tabs.SelectedIndex = tabs.TabCount - 1;
+        tabs.SelectTab("hfLinkInboxTab");
         direct.Text = "DIRECT DRAFT";
         tabs.SelectedIndex = 0;
         bool separate = tabs.SelectedIndex == 0 && !direct.Visible && broadcast.Visible && sendBroadcast.Visible &&
@@ -1363,7 +1363,7 @@ internal sealed class PreviewWindow : Form
         view.HandleApiMessage(new("RX.DIRECTED", "M0ABC MSG -08 ♢", directMessage.RootElement));
         using var modemInbox = JsonDocument.Parse("""{"MESSAGES":[{"type":"UNREAD","params":{"FROM":"G2XYZ","TO":"M0ABC","CMD":" MSG ","TEXT":"MESSAGE SAVED BY JS8CALL","UTC":"2026-01-30 05:53:00"}}]}""");
         view.HandleApiMessage(new("INBOX.MESSAGES", "", modemInbox.RootElement));
-        tabs.SelectedIndex = tabs.TabCount - 1;
+        tabs.SelectTab("hfLinkInboxTab");
         bool readsInbox = false;
         if (view.Controls.Find("hfLinkInbox", true).SingleOrDefault() is DataGridView { RowCount: 2 } inbox &&
             view.Controls.Find("hfLinkInboxBody", true).SingleOrDefault() is TextBox { Multiline: true, ReadOnly: true } body)
@@ -1505,8 +1505,30 @@ internal sealed class PreviewWindow : Form
             fixture.Js8InboxMessages().SingleOrDefault(row => row.Js8DeliveryId == enhancedId) is
                 { From: "G4XYZ", Text: "CONFIRMED TEXT", Unread: true };
         bool cqReply = CheckCqReply();
+        fixture.HearJs8Stations([new("G1XYZ", DateTimeOffset.UtcNow.AddMinutes(10), HfMessageFormat.Js8Direct, false, "IO75")]);
+        if (view.Controls.Find("hfLinkJs8Tabs", true).SingleOrDefault() is not TabControl tabs) return false;
+        view.ReceiveNative(new(slot.AddMinutes(6), [
+            new("heartbeat", 3, 1450, -9, 0, "VK2ABC: M0ABC HEARTBEAT SNR -04 MSG ID 12", "VK2ABC", "M0ABC"),
+            new("overheard", 3, 1610, -11, 0, "G7XYZ: G4XYZ HEARTBEAT SNR -07", "G7XYZ", "G4XYZ"),
+            new("partial", 1, 1800, -8, 0, "G8XYZ: M0ABC HEARTBEAT SNR -04", "G8XYZ", "M0ABC")]), 0);
+        tabs.SelectTab("hfLinkStatsTab");
+        bool stats = tabs.SelectedTab?.Text == "Stats" &&
+            view.Controls.Find("hfStatsCountryMap", true).SingleOrDefault() is HfWorkedCountryMap { Visible: true } &&
+            view.Controls.Find("hfStatsCountryTotals", true).SingleOrDefault() is DataGridView { RowCount: 2 } countryTotals &&
+            countryTotals.Rows[0].Cells[1].Value as string == "Australia" &&
+            countryTotals.Rows[1].Cells[1].Value as string == "Scotland" &&
+            view.Controls.Find("hfStatsTwoWay", true).SingleOrDefault()?.Text == "2" &&
+            view.Controls.Find("hfStatsCountries", true).SingleOrDefault()?.Text == "2" &&
+            view.Controls.Find("hfStatsConfirmed", true).SingleOrDefault()?.Text == "1" &&
+            view.Controls.Find("hfStatsHeartbeatReplies", true).SingleOrDefault()?.Text == "2" &&
+            view.Controls.Find("hfLinkStatsContacts", true).SingleOrDefault() is DataGridView { RowCount: 2 } contactStats &&
+            contactStats.Rows[0].Cells[0].Value as string == "VK2ABC" &&
+            contactStats.Rows[0].Cells[6].Value is 1 &&
+            contactStats.Rows[1].Cells[0].Value as string == "G1XYZ" &&
+            contactStats.Rows[1].Cells[1].Value as string == "Scotland" &&
+            contactStats.Rows[1].Cells[6].Value is 1;
         await ReturnToRadioAsync();
-        return cqReply && delivered && decodedNative && partialDidNotAck && acknowledgedWhileUnread && invalidDidNotAck &&
+        return stats && cqReply && delivered && decodedNative && partialDidNotAck && acknowledgedWhileUnread && invalidDidNotAck &&
             requiresLinkCheck && commandReceipt && statisticsMatch;
     }
 

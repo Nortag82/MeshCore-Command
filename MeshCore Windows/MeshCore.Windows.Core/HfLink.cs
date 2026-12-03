@@ -2,6 +2,7 @@ using Microsoft.Data.Sqlite;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace MeshCore.Windows.Core;
 
@@ -24,6 +25,7 @@ public sealed record Js8BandDecode(DateTimeOffset Time, int? Dial, int Offset, i
     internal string Key => Convert.ToHexString(SHA256.HashData(
         Encoding.UTF8.GetBytes(FormattableString.Invariant($"{Time.ToUnixTimeMilliseconds()}\n{Dial}\n{Offset}\n{Text.Trim()}"))));
 }
+public sealed record Js8HeartbeatReply(string Callsign, DateTimeOffset Time);
 public sealed record Js8Drafts(string Destination = "", string Direct = "", string Broadcast = "");
 
 public sealed class HfLink
@@ -183,6 +185,39 @@ public sealed class HfLink
             while (rows.Read())
                 decodes.Add(JsonSerializer.Deserialize<Js8BandDecode>(rows.GetString(0))!);
             return decodes;
+        }
+    }
+
+    public IReadOnlyList<Js8HeartbeatReply> Js8HeartbeatReplies(string? destination)
+    {
+        if (!Js8CallClient.TryCall(destination ?? "", out string call)) return [];
+        var report = new Regex($@"\A([A-Z0-9/]+):\s*{Regex.Escape(call)}\s+(?:HEARTBEAT|HB)\s+SNR\s+[+-][0-9]{{2}}(?:\s+MSG\s+ID\s+[0-9]+)?\s*[♢♦]?\s*\z",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        lock (_gate)
+        {
+            using var db = Open();
+            using var query = db.CreateCommand();
+            query.CommandText = """
+                SELECT time_ms, json_extract(value, '$.Text') FROM js8_band
+                WHERE (json_extract(value, '$.Directed') = 1 OR (json_extract(value, '$.Bits') & 3) = 3)
+                  AND upper(json_extract(value, '$.Text')) LIKE $report
+                ORDER BY time_ms, rowid
+                """;
+            query.Parameters.AddWithValue("$report", $"%: {call} %SNR %");
+            using var rows = query.ExecuteReader();
+            var replies = new List<Js8HeartbeatReply>();
+            var previous = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
+            while (rows.Read())
+            {
+                var match = report.Match(rows.GetString(1));
+                if (!match.Success || !Js8CallClient.TryCall(match.Groups[1].Value, out string from) || from == call) continue;
+                var time = DateTimeOffset.FromUnixTimeMilliseconds(rows.GetInt64(0));
+                // The JS8Call API can report the same frame through both RX.ACTIVITY and RX.DIRECTED.
+                if (previous.TryGetValue(from, out var last) && time - last <= TimeSpan.FromSeconds(3)) continue;
+                previous[from] = time;
+                replies.Add(new(from, time));
+            }
+            return replies;
         }
     }
 

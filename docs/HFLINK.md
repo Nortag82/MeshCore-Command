@@ -18,6 +18,10 @@ Right-click **HFLink** in the board toolbar and select **Undock HFLink** to use 
 - **Delete message…** removes the selected entry from local HFLink history after confirmation.
 - If this PC has old Mercury or original HFLink messages, open **Settings → Legacy message archive…** to view them.
 
+### Contact statistics
+
+Open **Stats** next to **Inbox** for totals and a callsign-by-callsign breakdown. A station counts as two-way when a direct message was ACK-confirmed or when the Inbox contains both a received message and a sent or submitted message for that station. A station also counts when it sends a JS8 heartbeat signal report addressed to your callsign. **HB** counts these reports separately from **ACKs** for direct messages. The map and tally on the right show the countries and territories represented by your two-way contacts. Country or territory is estimated from the latest reported Maidenhead grid. For offshore centres, HFLink uses a country only when the surrounding land samples agree. Stations without a usable location are shown as **Unknown**.
+
 ### Confirmed messages between Command contacts
 
 Both stations must mark each other as a **Command contact** and match band and JS8 speed. On the receiving station, enable **Allow HFLink to acknowledge incoming messages**. Select the station in Inbox or Contacts, then click **Check Command link…**. Once that station answers, **Send confirmed…** is available for 20 minutes on that band and speed. Confirmed messages support up to 32 characters.

@@ -41,7 +41,9 @@ internal sealed partial class HfJs8View : UserControl
     private readonly System.Windows.Forms.Timer _managedPttWatchdog = new();
     private HfInboxUnread _unread = new();
     private readonly TabControl _tabs = new HfLinkTheme.Tabs { Dock = DockStyle.Fill };
-    private readonly TabPage _inbox = new("Inbox"), _chat = new("Chat"), _contacts = new("Contacts");
+    private readonly TabPage _inbox = new("Inbox") { Name = "hfLinkInboxTab" }, _chat = new("Chat"),
+        _contacts = new("Contacts"), _stats = new("Stats") { Name = "hfLinkStatsTab" };
+    private readonly HfContactStatsView _contactStats = new();
     private readonly TextBox _chatSearch = new() { Name = "hfLinkChatSearchText", Width = 240, Visible = false,
         AccessibleName = "Search Chat", PlaceholderText = "Search saved Chat" };
     private bool _hideHeartbeats;
@@ -233,7 +235,8 @@ internal sealed partial class HfJs8View : UserControl
             labTab.Controls.Add(_lab);
             _tabs.TabPages.Add(labTab);
         }
-        _tabs.TabPages.Add(_inbox);
+        _stats.Controls.Add(_contactStats);
+        _tabs.TabPages.AddRange([_inbox, _stats]);
         layout.Controls.Add(_tabs, 0, 3);
 
         _checkRelay = Button("Check relay", () => RelayQueryAsync(null));
@@ -455,7 +458,7 @@ internal sealed partial class HfJs8View : UserControl
         HfLinkTheme.Apply(this);
         SetStatus(_connectAllowed ? "Configure your HF station in Settings." : "JS8Call connection is disabled in this test or preview.");
         RefreshUnread();
-        MarkRowsDirty(_inbox, _chat, _contacts);
+        MarkRowsDirty(_inbox, _chat, _contacts, _stats);
         SetActions();
     }
 
@@ -1078,6 +1081,7 @@ internal sealed partial class HfJs8View : UserControl
         await StopAsync();
         _store.SaveJs8Settings(dialog.Settings);
         _settings = dialog.Settings;
+        MarkRowsDirty(_stats);
         ReplyToCq = dialog.ReplyToCq && !_txHalted;
         _lab?.SetStation(_settings.Station);
         RestoreTxAudioLevel();
@@ -1405,6 +1409,7 @@ internal sealed partial class HfJs8View : UserControl
     private void MarkRowsDirty(params TabPage[] tabs)
     {
         _dirtyTabs.UnionWith(tabs);
+        if (tabs.Contains(_inbox) || tabs.Contains(_contacts)) _dirtyTabs.Add(_stats);
         if (Visible && _tabs.SelectedTab is { } selected && _dirtyTabs.Contains(selected) && !_rowRefresh.Enabled)
             _rowRefresh.Start();
     }
@@ -1421,6 +1426,11 @@ internal sealed partial class HfJs8View : UserControl
             }
             else if (tab == _chat) RefreshChatRows();
             else if (tab == _contacts) RefreshContactRows();
+            else if (tab == _stats)
+            {
+                string? call = _settings.Station?.Callsign;
+                _contactStats.Refresh(call, _store.Js8InboxMessages(), Js8HeardStations(), _store.Js8HeartbeatReplies(call));
+            }
         }
         catch (Microsoft.Data.Sqlite.SqliteException error)
         {
@@ -1462,9 +1472,12 @@ internal sealed partial class HfJs8View : UserControl
         catch (Microsoft.Data.Sqlite.SqliteException error) { SetStatus(error.Message); }
     }
 
+    private HfHeardStation[] Js8HeardStations() =>
+        _store.HeardStations(simulated: false).Where(station => station.LastFormat == HfMessageFormat.Js8Direct).ToArray();
+
     private void RefreshContactRows()
     {
-        var stations = _store.HeardStations(simulated: false).Where(station => station.LastFormat == HfMessageFormat.Js8Direct).ToArray();
+        var stations = Js8HeardStations();
         _contactRows.SetItems(stations.Select(station => new ContactRow(station,
             _snr.TryGetValue(station.Callsign, out int snr) ? snr : null)).ToArray());
         _contactMap?.SetContacts(stations);
