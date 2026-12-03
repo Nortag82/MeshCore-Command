@@ -1,6 +1,8 @@
 # MeshCore Command screenshots
 
-The session status image shows HFLink in Windows 2.0.53. The waterfall image shows 2.0.49, the other HFLink images show 2.0.48, and the remaining Windows images show 2.0.43. The captures use simulated signals, contacts, messages, telemetry and map objects. Map data © OpenStreetMap contributors.
+The Windows captures use simulated signals, contacts, messages, telemetry and map objects. Map data © OpenStreetMap contributors.
+
+For the current JS8 interface, see the [HFLink operating guide](HFLINK.md). The HFLink screenshots below show the earlier Mercury-based interface in Windows 2.0.48–2.0.53. The remaining Windows images show 2.0.43.
 
 The native firmware dialog is not pictured here. The Android images in the README use the HTML from the released Android 0.2.15 APK with a simulated bridge; they are not photographs of a phone or live radio session.
 
@@ -14,7 +16,7 @@ Select **Show waterfall** to see audio in the tuned receive passband. The exampl
 
 ![HFLink waterfall with simulated receive tones across the audio passband](images/native/hflink-waterfall.png)
 
-HFLink has one **Settings** button for the station, audio and PTT, and firewall. With a receive window open, you can return to the radio page and get notified when a message arrives.
+The Mercury version grouped station, audio, PTT and firewall controls in **Settings**. While a Mercury receive window was open, the radio page could show incoming message notifications.
 
 ![HFLink with an incoming simulated message and receipt controls](images/native/hflink.png)
 

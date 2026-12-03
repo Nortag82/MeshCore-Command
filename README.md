@@ -28,11 +28,15 @@ Features depend on radio firmware, connectivity and node permissions. Terrain vi
 
 ## HFLink
 
-HFLink starts the bundled gfsk8 modem inside MeshCore Command. It exchanges standard JS8 messages with stations running JS8Call. **Inbox** supports directed messages and relay retrieval. **Contacts** lists heard stations and maps their reported Maidenhead locators. **Broadcast** opens a public draft addressed to `@ALLCALL` or a group you choose. **Chat** shows public messages and other decoded traffic.
+HFLink uses the bundled gfsk8 modem to exchange standard JS8 messages with regular JS8Call stations. Open **HFLink → Settings** to configure your callsign, grid, radio audio and PTT. Choose a JS8 band from the toolbar and tune your radio to the displayed frequency in USB.
 
-Open **HFLink** to start listening. **Back to radio** keeps HFLink listening while you work with MeshCore. Choose radio audio, PTT, JS8 speed and transmit offset in HFLink Settings. Next to the waterfall, adjust the TX drive or Windows input level and watch the RX peak meter for clipping.
+- **CQ and heartbeats** — select **CQ…** and confirm to call `@ALLCALL` using your callsign and grid. Send a single heartbeat with **HB Now**, or use **Start heartbeat…** for a schedule. Automatic CQ replies are an opt-in setting.
+- **Chat and Inbox** — Chat shows received band activity, public broadcasts and the full text of your outgoing messages and automatic CQ replies. Use the composer in Chat for a public broadcast. Inbox handles directed messages, delivery status and relay retrieval.
+- **Contacts and Stats** — Contacts maps heard stations with reported grids. Stats counts two-way contacts, message ACKs and heartbeat replies. Its offline map highlights the countries and territories represented by those contacts.
 
-[HFLink setup and relay guide](docs/HFLINK.md) · [HFLink guide for Windows 2.0.59](https://github.com/Nortag82/MeshCore-Command/blob/v2.0.59/docs/HFLINK.md)
+**Back to radio** keeps the modem listening while you use MeshCore. Right-click **HFLink** in the board toolbar and choose **Undock HFLink** to keep both windows open. Adjust TX drive and Windows input beside the waterfall.
+
+[HFLink setup and operating guide](docs/HFLINK.md)
 
 The [JS8-R Windows receive preview](https://github.com/Nortag82/MeshCore-Command/releases/tag/v2.0.64-js8-r.1) bundles the headless decoder for **HFLink → HF Lab**. See the [JS8-R development notes](docs/js8-r/ARCHITECTURE.md) for the remaining modem and protocol work.
 

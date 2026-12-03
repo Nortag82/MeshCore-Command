@@ -2,7 +2,13 @@
 
 HFLink uses the bundled gfsk8 modem. Stations running JS8Call can exchange standard JS8 messages with it.
 
-Open **HFLink → Settings** to select the callsign, grid and radio audio devices. Set the radio dial and USB mode manually. For transmit, select VOX, RTS or DTR. Select **Save and start modem** to begin receiving. HFLink returns to receive after transmitting. **Back to radio** keeps receive running while you use MeshCore Command.
+## Set up HFLink
+
+1. Open **HFLink → Settings** and enter your callsign and Maidenhead locator. Choose the radio's receive and transmit audio devices, then select the PTT method for your interface. The bundled modem supports VOX, RTS and DTR for transmit.
+2. Choose the JS8 speed and a band preset. Tune your radio to the displayed dial frequency in USB.
+3. Choose **Save and start modem**. HFLink listens with the bundled modem and returns to receive after transmitting.
+
+**Back to radio** keeps HFLink listening while you use MeshCore Command.
 
 Right-click **HFLink** in the board toolbar and select **Undock HFLink** to use it in a separate window. Select **Dock HFLink** in that window to bring it back into MeshCore Command.
 
@@ -20,7 +26,13 @@ Right-click **HFLink** in the board toolbar and select **Undock HFLink** to use 
 
 ### Contact statistics
 
-Open **Stats** next to **Inbox** for totals and a callsign-by-callsign breakdown. A station counts as two-way when a direct message was ACK-confirmed or when the Inbox contains both a received message and a sent or submitted message for that station. A station also counts when it sends a JS8 heartbeat signal report addressed to your callsign. **HB** counts these reports separately from **ACKs** for direct messages. The map and tally on the right show the countries and territories represented by your two-way contacts. Country or territory is estimated from the latest reported Maidenhead grid. For offshore centres, HFLink uses a country only when the surrounding land samples agree. Stations without a usable location are shown as **Unknown**.
+Open **Stats** next to **Inbox**. A station counts as a two-way contact if any of these apply.
+
+- It acknowledged one of your direct messages.
+- Your saved Inbox contains a received message and a sent or submitted message for that station.
+- It sent a JS8 heartbeat signal report addressed to your callsign. These appear in **HB**, separately from direct-message **ACKs**.
+
+The map and tally on the right highlight the countries and territories represented by your two-way contacts. HFLink estimates the location using the latest reported Maidenhead grid. For offshore centres, it uses a country when the sampled land points agree. Stations without a usable location appear as **Unknown** in the contact list.
 
 ### Confirmed messages between Command contacts
 
@@ -44,7 +56,7 @@ CQ replies run while the modem is listening, including when you return to the bo
 
 ## Chat
 
-Chat shows your saved direct and relay messages alongside received band activity and public broadcasts. Outgoing rows are labelled **Direct TX**, **Relay TX** or **Public TX**. Use **Inbox** to manage delivery and resends.
+Chat shows received band activity and saved outgoing messages. The **Activity** column labels your sends as **Direct TX**, **Relay TX**, **Public TX** or **CQ reply TX**. Use **Inbox** to manage directed-message delivery and resends.
 
 Open **Chat** in HFLink to start a broadcast draft. Type the message, select **Broadcast…** or press **Enter**, and confirm. HFLink sends your callsign and text addressed to the group shown beside the composer. The default is `@ALLCALL`. You can set a shared group in **HFLink → Settings**. An ordinary broadcast does not request an acknowledgement.
 
@@ -52,9 +64,9 @@ To repeat a broadcast, set **Repeat broadcast text** and **Repeat interval (minu
 
 If the native decoder is available, open **HF Lab** in HFLink to decode a WAV or to start a separate receive-only decode using the HFLink audio input. [Native decoder details](../MeshCore%20Windows/Js8Native/README.md)
 
-**Chat** shows saved public broadcasts and recent transmissions heard on the band. It joins live frames marked by the modem and shows gaps when pieces are missing. Select **Hide heartbeats** to filter heartbeat traffic or **Search** to find keywords in saved Chat. **Inbox**, at the right, shows messages addressed to you.
+Chat joins received frames when it can match them and shows gaps where parts are missing. Select **Hide heartbeats** to filter heartbeat traffic or **Search** to find keywords in saved Chat.
 
-Double-click a message in **Chat** or **Inbox** to open its full text in a separate window. You can scroll, select and copy the text. Press **Esc** to close it.
+Double-click a row in **Chat** or **Inbox** to read the saved text in a separate window. You can scroll, select and copy it. Press **Esc** to close the reader. A partial band decode opens with the text HFLink recovered. The **CQ reply TX** row records the full text of an outgoing automatic reply.
 
 Set **Heartbeat interval** in **HFLink → Settings** and choose **Start heartbeat…** on the HFLink toolbar to schedule a standard JS8 heartbeat with your callsign and four-character Maidenhead locator. The first attempt is after one interval, and busy intervals are skipped. **Stop heartbeat** ends the schedule. Starting Command leaves it off. Select **HB Now** on the toolbar to submit one heartbeat when the modem is idle. HFLink handles transmission timing and the repeat schedule keeps its current setting.
 

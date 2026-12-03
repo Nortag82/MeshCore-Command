@@ -1,12 +1,12 @@
 # Native Windows quick start
 
-The [2.0.63 Windows release](https://github.com/Nortag82/MeshCore-Command/releases/tag/v2.0.63) adds saved HFLink history and drafts, dial frequency controls, and an offline contact map. It supports new installations and updates from previous native builds. The legacy Python updater can offer the [2.0.43 migration release](https://github.com/Nortag82/MeshCore-Command/releases/tag/v2.0.43). The previous legacy release and its [user manual](USER-MANUAL.md) remain available.
+The [latest Windows release](https://github.com/Nortag82/MeshCore-Command/releases/latest) supports new installations and updates from previous native builds. The legacy Python updater can offer the [2.0.43 migration release](https://github.com/Nortag82/MeshCore-Command/releases/tag/v2.0.43). The legacy [user manual](USER-MANUAL.md) remains available.
 
 ## Update or install
 
 On a new PC, open **MeshCore Command Setup**, choose **Install**, then **Open MeshCore Command**. Setup creates a Start menu shortcut and the app prepares a new profile on first launch. If Setup shows **Install WebView2**, select it first. Setup includes Microsoft’s bootstrapper, which downloads the runtime over the internet. For offline installation, use Microsoft’s standalone installer on the link in Setup, then choose **Check again**. [Microsoft WebView2 downloads](https://developer.microsoft.com/en-us/microsoft-edge/webview2/#download)
 
-Back up important settings first. On the old app, choose **Check for updates** and accept the update; on the native app, use the update control in **Settings**. Finish sending messages and close other native Command windows first. A downloaded installer can also be run separately. Windows WebView2 and internet access are required.
+Back up important settings first. On the old app, choose **Check for updates** and accept the update; in the native app, select **Settings → Check for updates**. Finish sending messages and close other native Command windows first. A downloaded installer can also be run separately. Windows WebView2 and internet access are required.
 
 The legacy upgrade starts the native app and checks its copied profile before switching recognised shortcuts. It moves the old program directory to a uniquely named `MeshCore Command previous …` folder under `%LOCALAPPDATA%` as a recovery copy. The old application data is retained separately. If an independent native test profile is already present, the installer asks whether to use it. **Changes in the old and native profiles are not merged.** Cancelling leaves the old shortcuts and data in place. See [upgrade details](../MeshCore%20Windows/LEGACY-UPGRADE.md).
 
@@ -18,13 +18,17 @@ To find a missing chat contact, ask the person to send a flood advert from the r
 
 ## HFLink
 
-Open **HFLink**, install the modem if prompted, and configure your station in **HFLink → Settings**. Command starts the modem for you. After opening HFLink once, **Back to radio** keeps listening in the background so incoming messages can alert you while you use MeshCore. [JS8Call setup and relay guide](HFLINK.md)
+1. Open **HFLink → Settings** and set your callsign, Maidenhead locator, radio audio input and output, and PTT. Select **Save and start modem** to start the bundled JS8 modem.
+2. Select a band from the HFLink toolbar. Tune the radio to the displayed frequency in USB.
+3. Choose **CQ…** and confirm to call other JS8 stations. Use **Chat** for public traffic and to read your own outgoing messages. Use **Inbox** for directed messages and **Stats** for two-way contacts.
+
+**Back to radio** keeps HFLink listening while you use MeshCore. Right-click **HFLink** in the main toolbar and select **Undock HFLink** to keep both views open. [HFLink setup and operating guide](HFLINK.md)
 
 ## Full app backup
 
 Choose **Settings** beside **Disconnect** in the main toolbar and select **Export full backup**. The password-encrypted file contains saved board profiles, local MeshCore messages and settings, Secure Coms secrets, maps, HFLink callsign, contacts, history and saved modem connection settings. You can export with no board connected.
 
-On the destination PC, open the same Settings dialog, disconnect any boards and choose **Restore backup**. MeshCore Command saves an encrypted recovery copy before replacing matching data. Verify the audio devices and PTT port on the destination PC and complete its firewall setup if prompted. To include or restore the identity and supported settings stored on the physical MeshCore radio, use **Encrypted backup** in the connected radio’s Settings page.
+On the destination PC, open the same Settings dialog, disconnect any boards and choose **Restore backup**. MeshCore Command saves an encrypted recovery copy before replacing matching data. Verify the HFLink audio devices and PTT settings on the destination PC. To include or restore the identity and supported settings stored on the physical MeshCore radio, use **Encrypted backup** in the connected radio’s Settings page.
 
 ## Important limitations
 
