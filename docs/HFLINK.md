@@ -40,6 +40,8 @@ CQ replies run while the modem is listening, including when you return to the bo
 
 ## Chat
 
+Chat shows your saved direct and relay messages alongside received band activity and public broadcasts. Outgoing rows are labelled **Direct TX**, **Relay TX** or **Public TX**. Use **Inbox** to manage delivery and resends.
+
 Open **Chat** in HFLink to start a broadcast draft. Type the message, select **Broadcast…** or press **Enter**, and confirm. HFLink sends your callsign and text addressed to the group shown beside the composer. The default is `@ALLCALL`. You can set a shared group in **HFLink → Settings**. An ordinary broadcast does not request an acknowledgement.
 
 To repeat a broadcast, set **Repeat broadcast text** and **Repeat interval (minutes)** in **HFLink → Settings**, then choose **Start repeat…** on **Chat** and confirm the group, text and dial. The first send is after one interval. HFLink skips an interval if the modem is busy. Use **Stop repeat** to end the schedule, or **Stop TX** to stop the schedule and request a transmit halt. Repeat settings are saved. Starting Command never arms them automatically. Stop the schedule before tuning the radio manually.

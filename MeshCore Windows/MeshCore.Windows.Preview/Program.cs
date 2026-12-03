@@ -1527,8 +1527,19 @@ internal sealed class PreviewWindow : Form
             contactStats.Rows[1].Cells[0].Value as string == "G1XYZ" &&
             contactStats.Rows[1].Cells[1].Value as string == "Scotland" &&
             contactStats.Rows[1].Cells[6].Value is 1;
+        await fixture.SubmitJs8Async("M0ABC", "G2XYZ", "CHECK AT RELAY", HfMessageFormat.Js8Relay, () => Task.CompletedTask);
+        tabs.SelectedIndex = 0;
+        if (view.Controls.Find("hfLinkChat", true).SingleOrDefault() is not DataGridView chat ||
+            view.Controls.Find("hfLinkDeleteBroadcast", true).SingleOrDefault() is not Button deleteBroadcast) return false;
+        var sentReply = chat.Rows.Cast<DataGridViewRow>().SingleOrDefault(row =>
+            row.Cells[4].Value as string == "Direct TX · Sent and Received" && row.Cells[5].Value as string == "M0ABC: G1XYZ HELLO");
+        bool relayInChat = chat.Rows.Cast<DataGridViewRow>().Any(row =>
+            row.Cells[4].Value as string == "Relay TX · Submitted" && row.Cells[5].Value as string == "M0ABC: G2XYZ CHECK AT RELAY");
+        bool replyInChat = sentReply is not null && sentReply.Cells[1].Value as string == "14.078000 MHz";
+        if (sentReply is not null) chat.CurrentCell = sentReply.Cells[0];
+        bool outgoingHistory = replyInChat && relayInChat && !deleteBroadcast.Enabled;
         await ReturnToRadioAsync();
-        return stats && cqReply && delivered && decodedNative && partialDidNotAck && acknowledgedWhileUnread && invalidDidNotAck &&
+        return outgoingHistory && stats && cqReply && delivered && decodedNative && partialDidNotAck && acknowledgedWhileUnread && invalidDidNotAck &&
             requiresLinkCheck && commandReceipt && statisticsMatch;
     }
 

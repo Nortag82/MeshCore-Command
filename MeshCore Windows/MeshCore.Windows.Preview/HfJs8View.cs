@@ -54,8 +54,14 @@ internal sealed partial class HfJs8View : UserControl
         public DateTimeOffset Time => Message?.Created ?? Band!.Time;
         public string Text => Message is { } item ? $"{item.From}: {item.To} {item.Text}" : Band!.Text;
         public object Key => Message is { } item ? item.Id : (Band!.Time, Band.Dial, Band.Offset, Band.Speed, Band.Directed);
-        public string Kind => Message is { Incoming: true } ? "Public RX" :
-            Message is { } sent ? $"Public TX · {sent.Status}" : "Band";
+        public string Kind => Message switch
+        {
+            { Incoming: true } => "Public RX",
+            { Format: HfMessageFormat.Js8Public } sent => $"Public TX · {sent.Status}",
+            { Format: HfMessageFormat.Js8Relay } sent => $"Relay TX · {sent.Status}",
+            { } sent => $"Direct TX · {MessageStatus(sent)}",
+            _ => "Band"
+        };
     }
     private const string CommandContactColumn = "hfLinkCommandContact";
     private sealed record ContactRow(HfHeardStation Station, int? Snr);
@@ -69,7 +75,7 @@ internal sealed partial class HfJs8View : UserControl
     private readonly HfVirtualGrid<ContactRow> _contactRows;
     private readonly HfVirtualGrid<ChatRow> _chatRows = new(row => row.Key,
         ("Time", row => row.Time.ToLocalTime().ToString("HH:mm:ss")),
-        ("Dial", row => row.Band?.Dial is { } dial ? $"{dial / 1_000_000m:0.000000} MHz" : ""),
+        ("Dial", row => (row.Band?.Dial ?? row.Message?.Js8DialHz) is { } dial ? $"{dial / 1_000_000m:0.000000} MHz" : ""),
         ("Offset", row => row.Band is { } band ? $"{band.Offset} Hz" : ""),
         ("SNR", row => row.Band?.Snr is { } snr ? $"{snr} dB" : ""), ("Activity", row => row.Kind), ("Message", row => row.Text));
     private readonly HashSet<TabPage> _dirtyTabs = [];
@@ -317,6 +323,7 @@ internal sealed partial class HfJs8View : UserControl
         _broadcastTimer.Tick += async (_, _) => await RepeatBroadcastAsync();
         _heartbeatTimer.Tick += async (_, _) => await SendHeartbeatAsync();
         _chatRows.Name = "hfLinkChat";
+        _chatRows.Columns[4].Width = 192;
         _chatRows.CellDoubleClick += (_, args) =>
         {
             if (args.ColumnIndex >= 0 && _chatRows.ItemAt(args.RowIndex) is { } row)
@@ -348,14 +355,15 @@ internal sealed partial class HfJs8View : UserControl
         };
         var deleteBroadcast = Button("Delete saved broadcast…", () =>
         {
-            if (_chatRows.SelectedItem?.Message is { } message && ConfirmDelete(message, this, publicBroadcast: true))
+            if (_chatRows.SelectedItem?.Message is { Format: HfMessageFormat.Js8Public } message && ConfirmDelete(message, this, publicBroadcast: true))
             {
                 MarkRowsDirty(_chat);
                 RefreshVisibleRows();
             }
             return Task.CompletedTask;
         });
-        _chatRows.SelectionChanged += (_, _) => deleteBroadcast.Enabled = _chatRows.SelectedItem?.Message is not null;
+        deleteBroadcast.Name = "hfLinkDeleteBroadcast";
+        _chatRows.SelectionChanged += (_, _) => deleteBroadcast.Enabled = _chatRows.SelectedItem?.Message?.Format == HfMessageFormat.Js8Public;
         deleteBroadcast.Enabled = false;
         AddGrid(_chat, _chatRows, Row(earlier, heartbeats, search, _chatSearch, deleteBroadcast, _repeatBroadcast));
         var contactMessage = Button("Message station", () =>
@@ -1409,6 +1417,7 @@ internal sealed partial class HfJs8View : UserControl
     private void MarkRowsDirty(params TabPage[] tabs)
     {
         _dirtyTabs.UnionWith(tabs);
+        if (tabs.Contains(_inbox)) _dirtyTabs.Add(_chat);
         if (tabs.Contains(_inbox) || tabs.Contains(_contacts)) _dirtyTabs.Add(_stats);
         if (Visible && _tabs.SelectedTab is { } selected && _dirtyTabs.Contains(selected) && !_rowRefresh.Enabled)
             _rowRefresh.Start();
@@ -1445,7 +1454,7 @@ internal sealed partial class HfJs8View : UserControl
         var activity = Js8BandTransmissions.Assemble(_store.LoadJs8BandActivity(query.Length == 0 ? _bandRowsToShow : -1));
         var byTime = activity.ToLookup(row => row.Time.ToUnixTimeSeconds());
         var matched = new HashSet<Js8BandDecode>();
-        var broadcasts = _store.Messages(-1, [HfMessageFormat.Js8Public]).Select(message =>
+        var messages = _store.Js8ChatMessages().Select(message =>
         {
             var decode = message.Incoming ? byTime[message.Created.ToUnixTimeSeconds()].FirstOrDefault(row =>
                 row.Text.StartsWith(message.From + ":", StringComparison.OrdinalIgnoreCase) &&
@@ -1453,7 +1462,7 @@ internal sealed partial class HfJs8View : UserControl
             if (decode is not null) matched.Add(decode);
             return new ChatRow(decode, message);
         }).ToArray();
-        var rows = broadcasts.Concat(activity.Where(row => !matched.Contains(row)).Select(row => new ChatRow(row, null)))
+        var rows = messages.Concat(activity.Where(row => !matched.Contains(row)).Select(row => new ChatRow(row, null)))
             .Where(row => (!_hideHeartbeats || row.Message is not null || !Heartbeat.IsMatch(row.Text)) &&
                 (query.Length == 0 || row.Text.Contains(query, StringComparison.OrdinalIgnoreCase)))
             .OrderByDescending(row => row.Time);

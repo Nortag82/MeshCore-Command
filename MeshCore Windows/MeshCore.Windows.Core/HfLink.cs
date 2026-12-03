@@ -603,13 +603,17 @@ public sealed class HfLink
         }
     }
 
+    public IReadOnlyList<HfMessage> Js8ChatMessages() =>
+        Messages(-1, [HfMessageFormat.Js8Public, HfMessageFormat.Js8Direct, HfMessageFormat.Js8Relay],
+            filterLegacyReports: false, chatView: true);
+
     public IReadOnlyList<HfMessage> Js8InboxMessages() =>
         Messages(-1, [HfMessageFormat.Js8Direct, HfMessageFormat.Js8Relay], filterLegacyReports: true);
 
     public IReadOnlyList<HfMessage> Messages(int limit, IReadOnlyList<HfMessageFormat> formats) =>
         Messages(limit, formats, filterLegacyReports: false);
 
-    private IReadOnlyList<HfMessage> Messages(int limit, IReadOnlyList<HfMessageFormat> formats, bool filterLegacyReports)
+    private IReadOnlyList<HfMessage> Messages(int limit, IReadOnlyList<HfMessageFormat> formats, bool filterLegacyReports, bool chatView = false)
     {
         if (formats.Count == 0) return [];
         lock (_gate)
@@ -623,6 +627,11 @@ public sealed class HfLink
                 query.Parameters.AddWithValue(parameters[index], (int)formats[index]);
             }
             query.CommandText = $"SELECT value FROM messages WHERE COALESCE(json_extract(value, '$.Format'), $legacy) IN ({string.Join(", ", parameters)})";
+            if (chatView)
+            {
+                query.CommandText += " AND (json_extract(value, '$.Format') = $public OR json_extract(value, '$.Incoming') = 0)";
+                query.Parameters.AddWithValue("$public", (int)HfMessageFormat.Js8Public);
+            }
             // Older versions saved report bodies without their command. Match the original directed frame
             // before hiding a row so a real message containing only a number is still readable.
             if (filterLegacyReports)
