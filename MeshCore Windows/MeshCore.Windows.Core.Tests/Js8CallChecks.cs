@@ -46,6 +46,9 @@ internal static class Js8CallChecks
         Check(Js8CallClient.Compose("@allcall", "Hello", true) == "@ALLCALL  HELLO", "Standard public group");
         Check(Js8CallClient.ComposeHeartbeat("g1xyz", "io91ab") == "G1XYZ: HEARTBEAT IO91",
             "Heartbeat uses the standard command, callsign and four-character locator");
+        Check(Js8CallClient.IsHeartbeatAnnouncement("@HB", "HEARTBEAT IO91") &&
+            !Js8CallClient.IsHeartbeatAnnouncement("M0ABC", "HEARTBEAT SNR -12") &&
+            !Js8CallClient.IsHeartbeatAnnouncement("@ALLCALL", "CQ CQ CQ IO91"), "Only complete heartbeat announcements trigger retries");
         Check(Js8CallClient.Compose("G1XYZ", "Hello", false, "G2XYZ") == "G2XYZ MSG TO:G1XYZ HELLO" &&
             Js8CallClient.RelayQuery("G2XYZ") == "G2XYZ QUERY MSGS" &&
             Js8CallClient.RelayQuery("G2XYZ", 12) == "G2XYZ QUERY MSG 12", "Stock relay storage and retrieval commands");
@@ -149,7 +152,36 @@ internal static class Js8CallChecks
             await reopened.SubmitJs8Async("M0ABC", "G1XYZ", "TWO", HfMessageFormat.Js8Direct, () => Task.CompletedTask,
                 dialHz: 7_078_000, deliveryId: secondId);
             var receipt = ack with { Time = DateTimeOffset.UtcNow.AddSeconds(5), Command = "MSG", Text = $"HFLC1 RECEIVED {secondId}" };
+            const int retryDial = 7_078_000;
+            await reopened.SubmitJs8Async("M0ABC", "G4XYZ", "RETRY ME", HfMessageFormat.Js8Direct,
+                () => Task.CompletedTask, dialHz: retryDial);
+            var toRetry = reopened.Js8InboxMessages().Single(message => message.Text == "RETRY ME");
+            Check(reopened.Js8HeartbeatRetryCandidate("M0ABC", "G4XYZ", retryDial, DateTimeOffset.UtcNow) is null,
+                "Heartbeat retry waits for the original ACK");
+            using (var db = new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = database, Pooling = false }.ToString()))
+            {
+                db.Open();
+                using var age = db.CreateCommand();
+                age.CommandText = "UPDATE messages SET value=json_set(value, '$.Updated', $retryTime) WHERE id=$id";
+                age.Parameters.AddWithValue("$retryTime", DateTimeOffset.UtcNow.AddMinutes(-3).ToString("O"));
+                age.Parameters.AddWithValue("$id", toRetry.Id.ToString("D"));
+                age.ExecuteNonQuery();
+            }
+            var retryNow = DateTimeOffset.UtcNow;
+            Check(reopened.Js8HeartbeatRetryCandidate("M0ABC", "G4XYZ", retryDial, retryNow)?.Id == toRetry.Id &&
+                reopened.Js8HeartbeatRetryCandidate("M0ABC", "G4XYZ", 14_078_000, retryNow) is null &&
+                reopened.Js8HeartbeatRetryCandidate("M0ABC", "G5XYZ", retryDial, retryNow) is null,
+                "Heartbeat retry matches the recipient and transmit dial");
+            int retries = 0;
+            await reopened.SubmitJs8Async(toRetry.From, toRetry.To, toRetry.Text, toRetry.Format,
+                () => { retries++; return Task.CompletedTask; }, dialHz: retryDial, resend: toRetry.Id, heartbeatRetry: true);
+
             var restarted = new HfLink(database);
+            Check(retries == 1 && restarted.Js8InboxMessages().Single(message => message.Text == "RETRY ME") is
+                { Status: HfStatus.Submitted, Js8HeartbeatRetried: true } retry && retry.Id == toRetry.Id &&
+                restarted.Js8HeartbeatRetryCandidate("M0ABC", "G4XYZ", retryDial, retry.Updated.AddMinutes(3)) is null &&
+                restarted.AcknowledgeJs8(new("G4XYZ", "M0ABC", "", "ACK", retry.Updated.AddSeconds(1), null), retryDial)?.Id == retry.Id,
+                "Automatic retry reuses the row, retains its limit on restart, and matches the next ACK");
             Check(restarted.AcknowledgeJs8(ack, 7_078_000) is null &&
                 restarted.AcknowledgeJs8Delivery(receipt with { From = "G2XYZ" }, 7_078_000, secondId) is null &&
                 restarted.AcknowledgeJs8Delivery(receipt, 14_078_000, secondId) is null &&

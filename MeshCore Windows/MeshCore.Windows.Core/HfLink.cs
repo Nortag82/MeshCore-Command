@@ -11,7 +11,7 @@ public sealed record HfMessage(Guid Id, string From, string To, string Text, str
     DateTimeOffset Created, DateTimeOffset Updated, bool Incoming, bool Simulated, HfStatus Status, string Detail = "",
     Guid Attempt = default, DateTimeOffset? Sent = null, DateTimeOffset? Delivered = null,
     HfMessageFormat Format = HfMessageFormat.HfLink, bool Unread = false, int? Js8DialHz = null, string? Js8AckPeer = null,
-    string? Js8DeliveryId = null)
+    string? Js8DeliveryId = null, bool Js8HeartbeatRetried = false)
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public bool CanResendJs8 => !Incoming && Format == HfMessageFormat.Js8Direct &&
@@ -270,28 +270,80 @@ public sealed class HfLink
         }
     }
 
+    public HfMessage? Js8HeartbeatRetryCandidate(string from, string to, int dialHz, DateTimeOffset now)
+    {
+        lock (_gate)
+        {
+            using var db = Open();
+            return FindJs8HeartbeatRetry(db, from, to, dialHz, now);
+        }
+    }
+
+    private static HfMessage? FindJs8HeartbeatRetry(SqliteConnection db, string from, string to, int dialHz, DateTimeOffset now)
+    {
+        using var query = db.CreateCommand();
+        query.CommandText = """
+            SELECT value FROM messages
+            WHERE json_extract(value, '$.Incoming') = 0
+                AND json_extract(value, '$.Format') IN ($direct, $relay)
+                AND json_extract(value, '$.Js8DeliveryId') IS NULL
+                AND json_extract(value, '$.From') = $local
+                AND COALESCE(json_extract(value, '$.Js8AckPeer'), json_extract(value, '$.To')) = $peer
+                AND julianday(json_extract(value, '$.Updated')) >= julianday($earliest)
+            """;
+        query.Parameters.AddWithValue("$direct", (int)HfMessageFormat.Js8Direct);
+        query.Parameters.AddWithValue("$relay", (int)HfMessageFormat.Js8Relay);
+        query.Parameters.AddWithValue("$local", from);
+        query.Parameters.AddWithValue("$peer", to);
+        query.Parameters.AddWithValue("$earliest", now.AddDays(-1).ToString("O"));
+        var pending = new List<HfMessage>();
+        using var rows = query.ExecuteReader();
+        while (rows.Read())
+        {
+            var message = JsonSerializer.Deserialize<HfMessage>(rows.GetString(0))!;
+            if (message.Status is HfStatus.Submitted or HfStatus.Sending or HfStatus.Unconfirmed &&
+                (message.Js8DialHz is null || message.Js8DialHz == dialHz))
+                pending.Add(message);
+        }
+        var recent = pending.Where(message => message.Updated >= now.AddMinutes(-15)).Take(2).ToArray();
+        if (recent.Length > 1) return null;
+        var eligible = pending.Where(message => message.Format == HfMessageFormat.Js8Direct &&
+            message.Status == HfStatus.Submitted && !message.Js8HeartbeatRetried && message.To == to &&
+            message.Js8DialHz == dialHz && message.Updated <= now.AddMinutes(-2));
+        // Standard ACKs contain no message ID. Retrying a different message while
+        // another could still receive an ACK would make both ACKs ambiguous.
+        return recent.Length == 1 ? eligible.FirstOrDefault(message => message.Id == recent[0].Id) :
+            eligible.MinBy(message => message.Created);
+    }
+
     public async Task SubmitJs8Async(string from, string destination, string text, HfMessageFormat format, Func<Task> send,
-        bool scheduled = false, int? dialHz = null, string? ackPeer = null, Guid? resend = null, string? deliveryId = null)
+        bool scheduled = false, int? dialHz = null, string? ackPeer = null, Guid? resend = null, string? deliveryId = null,
+        bool heartbeatRetry = false)
     {
         var now = DateTimeOffset.UtcNow;
         HfMessage message;
         lock (_gate)
         {
             using var db = Open();
+            if (heartbeatRetry && (resend is null || dialHz is not int dial ||
+                FindJs8HeartbeatRetry(db, from, destination, dial, now)?.Id != resend))
+                throw new InvalidOperationException("This message is no longer eligible for a heartbeat retry.");
             if (resend is { } id)
             {
                 message = Read<HfMessage>(db, "messages", id.ToString("D")) ?? throw new InvalidOperationException("This message is no longer available to resend.");
                 if (!message.CanResendJs8 || message.From != from || message.To != destination ||
                     message.Text != text || format != HfMessageFormat.Js8Direct || message.Js8DeliveryId != deliveryId)
                     throw new InvalidOperationException("This message is no longer available to resend.");
-                message = message with { Status = HfStatus.Sending, Detail = "", Updated = now, Js8DialHz = dialHz };
+                message = message with { Status = HfStatus.Sending, Detail = "", Updated = now, Js8DialHz = dialHz,
+                    Js8HeartbeatRetried = message.Js8HeartbeatRetried || heartbeatRetry };
             }
             else
             {
                 message = new(Guid.NewGuid(), from, destination, text, Operator, from, now, now,
                     false, false, HfStatus.Sending, Format: format, Js8DialHz: dialHz, Js8AckPeer: ackPeer, Js8DeliveryId: deliveryId);
             }
-            SaveMessage(db, message, Operator, resend.HasValue ? "JS8Call resend approved" :
+            SaveMessage(db, message, Operator, heartbeatRetry ? "JS8 message retried on recipient heartbeat" :
+                resend.HasValue ? "JS8Call resend approved" :
                 scheduled ? "Scheduled JS8Call broadcast" : "JS8Call send approved");
         }
         try

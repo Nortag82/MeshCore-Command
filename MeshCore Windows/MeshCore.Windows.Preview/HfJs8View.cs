@@ -46,7 +46,7 @@ internal sealed partial class HfJs8View : UserControl
     private readonly HfContactStatsView _contactStats = new();
     private readonly TextBox _chatSearch = new() { Name = "hfLinkChatSearchText", Width = 240, Visible = false,
         AccessibleName = "Search Chat", PlaceholderText = "Search saved Chat" };
-    private bool _hideHeartbeats;
+    private bool _hideHeartbeats, _settingsDialogOpen;
     private static readonly Regex Heartbeat = new(@"\A(?:…\s*)?(?:[A-Z0-9/]+:\s*)?(?:@HB\b|@ALLCALL\s+(?:HB|HEARTBEAT)\b|[A-Z0-9/]+\s+(?:HB|HEARTBEAT)\s+SNR\b)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private sealed record ChatRow(Js8BandDecode? Band, HfMessage? Message)
@@ -864,7 +864,7 @@ internal sealed partial class HfJs8View : UserControl
     }
 
     internal async Task SubmitNativeMessageAsync(string command, string to, string body, HfMessageFormat format,
-        string? ackPeer = null, Guid? resend = null, string? deliveryId = null, int? txOffset = null)
+        string? ackPeer = null, Guid? resend = null, string? deliveryId = null, int? txOffset = null, bool heartbeatRetry = false)
     {
         var (station, executable) = PrepareNativeTransmit();
         if (txOffset is >= 100 and <= 3500) station = station with { Offset = txOffset.Value };
@@ -872,7 +872,7 @@ internal sealed partial class HfJs8View : UserControl
         try
         {
             await _store.SubmitJs8Async(_callsign, to, body, format, () => SendNativeAsync(command, station, executable),
-                dialHz: station.DialHz, ackPeer: ackPeer, resend: resend, deliveryId: deliveryId);
+                dialHz: station.DialHz, ackPeer: ackPeer, resend: resend, deliveryId: deliveryId, heartbeatRetry: heartbeatRetry);
             if (!_txHalted) SetStatus("Transmission finished. Receiving.");
         }
         finally
@@ -1093,7 +1093,11 @@ internal sealed partial class HfJs8View : UserControl
             _store.Messages(1, LegacyFormats).Count > 0 ? ShowLegacyHistory : null, ReplyToCq);
         bool wasReplyingToCq = ReplyToCq;
         ReplyToCq = false;
-        if (dialog.ShowDialog(this) != DialogResult.OK)
+        DialogResult result;
+        _settingsDialogOpen = true;
+        try { result = dialog.ShowDialog(this); }
+        finally { _settingsDialogOpen = false; }
+        if (result != DialogResult.OK)
         {
             ReplyToCq = wasReplyingToCq && NativeReady && !_txHalted;
             return;
@@ -1512,6 +1516,7 @@ internal sealed partial class HfJs8View : UserControl
     private static string MessageStatus(HfMessage message) => message switch
     {
         { Incoming: false, Format: HfMessageFormat.Js8Direct, Status: HfStatus.Delivered } => "Sent and Received",
+        { Incoming: false, Format: HfMessageFormat.Js8Direct, Status: HfStatus.Submitted, Js8HeartbeatRetried: true } => "Awaiting ACK · HB retry",
         { Incoming: false, Format: HfMessageFormat.Js8Direct, Status: HfStatus.Submitted } => "Awaiting ACK",
         { Status: HfStatus.Submitted } => "Submitted to JS8Call",
         { Unread: true } => "Unread",

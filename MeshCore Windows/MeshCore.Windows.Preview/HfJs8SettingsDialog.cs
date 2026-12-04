@@ -85,6 +85,8 @@ internal sealed class HfJs8SettingsDialog : Form
         dial.ValueChanged += (_, _) => cq.Checked = false;
         var info = new TextBox { Name = "hfLinkStationInfo", Text = station?.Info ?? "", MaxLength = Js8StationSettings.InfoLimit,
             PlaceholderText = "Example: FT-450 DIPOLE" };
+        var retry = new CheckBox { Text = "Retry unacknowledged direct messages on recipient heartbeat", AutoSize = true,
+            Checked = settings.RetryOnHeartbeat };
         var repeatText = new TextBox { Text = settings.BroadcastSchedule?.Text ?? "", MaxLength = 180 };
         var repeatMinutes = new NumericUpDown { Minimum = 1, Maximum = 360, Value = settings.BroadcastSchedule?.Minutes ?? 15 };
         var heartbeatMinutes = new NumericUpDown { Minimum = 1, Maximum = 360, Value = settings.HeartbeatMinutes };
@@ -94,7 +96,7 @@ internal sealed class HfJs8SettingsDialog : Form
             ("PTT method", ptt), ("PTT COM port", serial), ("FT-450 CAT COM port", cat), ("CAT baud rate", baud),
             ("JS8Call band", band), ("Dial frequency (MHz)", dial), ("PTT delay (seconds)", delay), ("JS8 speed", speed),
             ("Transmit audio offset (Hz)", offset), ("Public group", group), ("Inbox relay callsign", relay), ("Automatic replies", auto),
-            ("CQ auto-reply", cq), ("Station info (sent over HF)", info),
+            ("CQ auto-reply", cq), ("Station info (sent over HF)", info), ("Heartbeat retry", retry),
             ("Repeat broadcast text", repeatText), ("Repeat interval (minutes)", repeatMinutes), ("Heartbeat interval (minutes)", heartbeatMinutes)
         })
         {
@@ -127,7 +129,7 @@ internal sealed class HfJs8SettingsDialog : Form
             try
             {
                 Settings = (settings with { PublicGroup = group.Text, Relay = relay.Text,
-                    HeartbeatMinutes = (int)heartbeatMinutes.Value,
+                    HeartbeatMinutes = (int)heartbeatMinutes.Value, RetryOnHeartbeat = retry.Checked,
                     BroadcastSchedule = string.IsNullOrWhiteSpace(repeatText.Text) ? null : new(repeatText.Text, (int)repeatMinutes.Value),
                     Station = new(call.Text, grid.Text, (input.SelectedItem as Device)?.Id ?? "", (output.SelectedItem as Device)?.Id ?? "",
                         ptt.SelectedItem as string ?? "", serial.Text, delay.Value, ((Speed)speed.SelectedItem!).Value, (int)offset.Value, auto.Checked,

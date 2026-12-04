@@ -17,6 +17,8 @@ internal sealed partial class HfJs8View
     private DateTimeOffset _nextCqReply;
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     internal bool ReplyToCq { get; set; }
+    private sealed record HeartbeatRetry(HfMessage Message, int Speed, DateTimeOffset Due, DateTimeOffset Expires);
+    private HeartbeatRetry? _heartbeatRetry;
     private readonly System.Windows.Forms.Timer _nativeAckTimer = new() { Interval = 250 };
     private sealed record NativeAcknowledgement(string Command, string To, int Dial, int Offset, int Speed, DateTimeOffset Expires, string? CqRecipient);
     internal int PendingNativeAcknowledgements => _nativeAcknowledgements.Count;
@@ -237,6 +239,11 @@ internal sealed partial class HfJs8View
             if (separator < 1 || !ValidNativeChecksum(body[..separator], body[(separator + 1)..])) return;
             body = body[..separator];
         }
+        else if (Js8CallClient.IsHeartbeatAnnouncement(to, body))
+        {
+            QueueHeartbeatRetry(from, dial);
+            return;
+        }
         else if (body.StartsWith("HEARTBEAT", StringComparison.Ordinal)) return;
         else if (body.StartsWith("YES ", StringComparison.Ordinal)) { command = "YES"; body = body[4..]; }
         else if (body == "NO") { command = "NO"; body = ""; }
@@ -279,9 +286,54 @@ internal sealed partial class HfJs8View
         return true;
     }
 
+    private void QueueHeartbeatRetry(string from, int dial)
+    {
+        if (!_connectAllowed || !_settings.RetryOnHeartbeat || _settingsDialogOpen || _txHalted || _heartbeatRetry is not null ||
+            _settings.Station is not { } station || dial != station.DialHz ||
+            !Js8CallClient.TryCall(from, out string peer) || peer == station.Callsign) return;
+
+        var now = DateTimeOffset.UtcNow;
+        if (_store.Js8HeartbeatRetryCandidate(station.Callsign, peer, dial, now) is not { } message) return;
+        int period = new Js8ReceiveSlots(station.Speed).PeriodSeconds;
+        _heartbeatRetry = new(message, station.Speed, now.AddSeconds(period), now.AddSeconds(3 * period));
+        _nativeAckTimer.Start();
+    }
+
+    private async Task TrySendHeartbeatRetryAsync()
+    {
+        var now = DateTimeOffset.UtcNow;
+        if (_heartbeatRetry is not { } pending || !_settings.RetryOnHeartbeat || _settingsDialogOpen ||
+            pending.Expires <= now || _settings.Station is not { } station ||
+            pending.Message.Js8DialHz != station.DialHz || pending.Speed != station.Speed || pending.Message.From != station.Callsign)
+        {
+            _heartbeatRetry = null;
+            _nativeAckTimer.Stop();
+            return;
+        }
+        if (pending.Due > now || !CanSendNative) return;
+
+        _heartbeatRetry = null;
+        _nativeAckTimer.Stop();
+        var message = pending.Message;
+        try
+        {
+            if (_store.Js8HeartbeatRetryCandidate(station.Callsign, message.To, station.DialHz, now)?.Id != message.Id) return;
+            string command = Js8CallClient.Compose(message.To, message.Text, publicMessage: false);
+            await SubmitNativeMessageAsync(command, message.To, message.Text, message.Format, resend: message.Id, heartbeatRetry: true);
+            if (!_txHalted) SetStatus($"Retried message to {message.To} after hearing their heartbeat.");
+        }
+        catch (Exception error) when (error is IOException or OperationCanceledException or InvalidOperationException or
+            ArgumentException or TimeoutException or UnauthorizedAccessException or Win32Exception or
+            System.Runtime.InteropServices.COMException or JsonException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            if (!_txHalted) SetStatus(error.Message);
+        }
+    }
+
     private void ClearNativeAcknowledgements()
     {
         _nativeAcknowledgements.Clear();
+        _heartbeatRetry = null;
         if (!IsDisposed) _nativeAckTimer.Stop();
     }
 
@@ -295,13 +347,13 @@ internal sealed partial class HfJs8View
             _nativeAcknowledgements.Dequeue();
         if (!_nativeAcknowledgements.TryPeek(out var acknowledgement))
         {
-            _nativeAckTimer.Stop();
+            await TrySendHeartbeatRetryAsync();
             return;
         }
         if (!CanSendNative) return;
 
         _nativeAcknowledgements.Dequeue();
-        if (_nativeAcknowledgements.Count == 0) _nativeAckTimer.Stop();
+        if (_nativeAcknowledgements.Count == 0 && _heartbeatRetry is null) _nativeAckTimer.Stop();
         await SendNativeAutomaticAsync(acknowledgement.Command, acknowledgement.Offset, acknowledgement.CqRecipient);
     }
 

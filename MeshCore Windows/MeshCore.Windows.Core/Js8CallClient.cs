@@ -19,7 +19,7 @@ public sealed record Js8BroadcastSchedule(string Text, int Minutes = 15)
 }
 
 public sealed record Js8LinkSettings(int Port = 2442, string PublicGroup = "@ALLCALL", string Relay = "", Js8StationSettings? Station = null,
-    Js8BroadcastSchedule? BroadcastSchedule = null, int HeartbeatMinutes = 15)
+    Js8BroadcastSchedule? BroadcastSchedule = null, int HeartbeatMinutes = 15, bool RetryOnHeartbeat = false)
 {
     public Js8LinkSettings Validate()
     {
@@ -148,6 +148,10 @@ public sealed class Js8CallClient : IDisposable
         // A directed free-text reply is received in JS8Call without requesting a message ACK.
         return $"{call}  {body}";
     }
+
+    public static bool IsHeartbeatAnnouncement(string recipient, string body) =>
+        recipient is "@HB" or "@ALLCALL" &&
+        Regex.IsMatch(body, @"\A(?:HEARTBEAT|HB)(?:\s+[A-R]{2}[0-9]{2}(?:[A-X]{2})?)?\z");
 
     public static string ComposeHeartbeat(string callsign, string grid)
     {
