@@ -171,7 +171,7 @@ internal sealed partial class HfJs8View : UserControl
         _resumeModem = Button("Resume modem", async () =>
         {
             if (_haltInProgress || !_txHalted) return;
-            if (_icomRxUnconfirmed && _nativeRx is { IsCompleted: false })
+            if (_catRxUnconfirmed && _nativeRx is { IsCompleted: false })
             {
                 _haltInProgress = true;
                 SetActions();
@@ -1173,9 +1173,9 @@ internal sealed partial class HfJs8View : UserControl
             _activity.Text = "HF Lab TX";
             await Js8LabTransmitter.PlayAsync(station, wav, mode, frames, report, stop);
         }
-        catch (IcomPttReleaseException error)
+        catch (HfCatReleaseException error)
         {
-            HaltAfterUnconfirmedIcomReceive(error);
+            HaltAfterUnconfirmedCatReceive(error);
             throw;
         }
         finally
@@ -1214,7 +1214,7 @@ internal sealed partial class HfJs8View : UserControl
             }
             await StopManagedModemAsync(emergency: true);
             _activity.Text = "Stopped";
-            SetStatus(_icomRxUnconfirmed ? "The IC-7610 did not confirm RX. Stop transmission at the radio before resuming HFLink." : watchdog
+            SetStatus(_catRxUnconfirmed ? "CAT did not confirm RX. Stop transmission at the radio before resuming HFLink." : watchdog
                 ? "PTT timeout. The modem was closed. Verify the radio is back in RX before resuming."
                 : "Modem stopped. Verify the radio is back in RX before resuming.");
         }
@@ -1259,14 +1259,14 @@ internal sealed partial class HfJs8View : UserControl
         _settings = changed;
         _receiveStatistics.Reset(station.Speed);
         _lab?.SetDial(hz);
-        if (station.CatRadio == Js8CatRadio.IcomIc7610 && _client is null)
+        if (station.CatRadio is Js8CatRadio.IcomIc7610 or Js8CatRadio.Hamlib && _client is null)
         {
             _sending = true;
             SetActions();
             try { await StopNativeModemAsync(); }
             finally { _sending = false; }
             if (!_txHalted) StartNativeModem();
-            else SetStatus("Band saved. Resume the modem to tune the IC-7610.");
+            else SetStatus("Band saved. Resume the modem to tune the radio.");
             SetActions();
             return;
         }

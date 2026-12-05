@@ -1285,7 +1285,7 @@ internal sealed class PreviewWindow : Form
                 readerBody.Text != longMessage || reader.CancelButton is null)
                 return false;
         }
-        if (!CheckLabPttLease() || !CheckIcomCiV() || !CheckReceiveChannels() || !CheckNativeTransmitAudio() || !HfJs8View.ValidNativeChecksum("HELLO 80 M TEST", "OU-") ||
+        if (!CheckLabPttLease() || !CheckIcomCiV() || !CheckHamlib() || !CheckReceiveChannels() || !CheckNativeTransmitAudio() || !HfJs8View.ValidNativeChecksum("HELLO 80 M TEST", "OU-") ||
             HfJs8View.ValidNativeChecksum("HELLO 80 M TES", "OU-")) return false;
         if (view.Controls.Find("hfLinkWaterfallPlot", true).SingleOrDefault()?.Parent is not TableLayoutPanel waterfallArea ||
             waterfallArea.GetColumnWidths() is not [int waterfallWidth, int detailsWidth] ||
@@ -1467,6 +1467,27 @@ internal sealed class PreviewWindow : Form
         try { HfWaterfallSpectrum.CheckChannel(mono, HfReceiveChannel.Right); }
         catch (InvalidOperationException) { return true; }
         return false;
+    }
+
+    private static bool CheckHamlib()
+    {
+        var catalog = HamlibRig.ParseModels([
+            "     1  Hamlib                 Dummy                   20240709.0      Stable      RIG_MODEL_DUMMY",
+            "  1027  Yaesu                  FT-450                  20241118.4      Stable      RIG_MODEL_FT450",
+            "  3073  Icom                   IC-7300                 20250517.14     Stable      RIG_MODEL_IC7300"
+        ]);
+        if (!catalog.Select(model => model.Name).SequenceEqual(["Icom IC-7300", "Yaesu FT-450"])) return false;
+        if (!File.Exists(Path.Combine(AppContext.BaseDirectory, "hamlib", "rigctl.exe"))) return true;
+        if (!HamlibRig.Models().Any(model => model.Name == "Icom IC-7300")) return false;
+
+        var dummy = new Js8StationSettings("M0ABC", "IO91", "", "", "CAT", "", .2m, 0, 1500, false,
+            CatBaud: 0, CatRadio: Js8CatRadio.Hamlib, HamlibModel: 1);
+        using var rig = new HamlibRig(dummy, testDummy: true);
+        rig.Tune(14_078_000);
+        rig.CheckTransmitDial(14_078_000);
+        rig.SetPtt(true);
+        rig.SetPtt(false);
+        return true;
     }
 
     private static bool CheckIcomCiV()

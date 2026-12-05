@@ -4,8 +4,8 @@ using MeshCore.Windows.Core;
 
 namespace MeshCore.Windows.Preview;
 
-internal sealed class IcomPttReleaseException(Exception cause)
-    : IOException("The IC-7610 did not confirm RX. Stop transmission at the radio before resuming HFLink.", cause);
+internal sealed class HfCatReleaseException(string radio, Exception cause)
+    : IOException($"{radio} did not confirm RX. Stop transmission at the radio before resuming HFLink.", cause);
 
 internal sealed class IcomIc7610 : IDisposable
 {
@@ -58,7 +58,7 @@ internal sealed class IcomIc7610 : IDisposable
             try { ReturnToReceive(); }
             catch (Exception second) when (second is IOException or TimeoutException or InvalidOperationException or UnauthorizedAccessException)
             {
-                throw new IcomPttReleaseException(second);
+                throw new HfCatReleaseException("The IC-7610", second);
             }
         }
     }

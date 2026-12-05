@@ -24,6 +24,7 @@ foreach ($file in $files) {
     $hashes[$relative] = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
 }
 if ($env:MCC_JS8_RUNTIME_DIR -and !$hashes.Contains('js8-phy/meshcore-js8-phy.exe')) { throw 'The installer package is missing the bundled JS8 worker.' }
+if (!$hashes.Contains('hamlib/rigctl.exe') -or !$hashes.Contains('hamlib/models.txt')) { throw 'The installer package is missing the bundled Hamlib runtime or radio catalog.' }
 if ($env:MCC_GFSK8_PHY -and !$hashes.Contains('js8-phy/meshcore-gfsk8-phy.exe')) { throw 'The installer package is missing the bundled gfsk8 worker.' }
 $package = Join-Path $artifacts 'installer-payload.br'
 $stream = [IO.File]::Open($package, [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::None)

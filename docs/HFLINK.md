@@ -4,7 +4,7 @@ HFLink uses the bundled gfsk8 modem. Stations running JS8Call can exchange stand
 
 ## Set up HFLink
 
-1. Open **HFLink → Settings** and enter your callsign and Maidenhead locator. Choose the radio's receive and transmit audio devices, then select the PTT method for your interface. The bundled modem supports VOX, RTS, DTR and Icom IC-7610 CAT PTT.
+1. Open **HFLink → Settings** and enter your callsign and Maidenhead locator. Choose the radio's receive and transmit audio devices, then select the PTT method for your interface. The bundled modem supports VOX, RTS, DTR and CAT PTT for the IC-7610 and supported Hamlib models.
 2. Choose the JS8 speed and a band preset. With manual tuning, set your radio to the displayed dial frequency in USB.
 3. Choose **Save and start modem**. HFLink listens with the bundled modem and returns to receive after transmitting.
 
@@ -20,6 +20,12 @@ Right-click **HFLink** in the board toolbar and select **Undock HFLink** to use 
 3. In **HFLink → Settings**, select **Icom IC-7610** as the **CAT radio**, enter the COM port, baud rate and hexadecimal address, and select **CAT** as the **PTT method**. Choose a band and select **Save and start modem**.
 
 HFLink sets the dial and USB-D1 (FIL1) when the modem starts and when you change bands. Before sending, it checks that the radio is in receive, Split is off and the dial matches HFLink. CAT PTT commands return the radio to receive after a send or **Stop TX**. If the radio does not confirm RX, HFLink stops further sends and displays a warning. See the [Icom IC-7610 reference guide](https://www.icomjapan.com/support/manual/1745/) and [basic manual](https://www.icomeurope.com/wp-content/uploads/2019/07/IC-7610_ENG_Basic_3.pdf).
+
+### Other radios with Hamlib
+
+Select your radio model under **HFLink → Settings → CAT radio**. The list comes from the Hamlib version bundled with MeshCore Command, which also provides many of the models in JS8Call. Type the manufacturer or model to jump to a match. Select the Windows CAT COM port and use **Radio default** for the baud rate, or choose the rate configured on the rig. Choose **CAT** for models that support CAT PTT, or configure VOX, RTS or DTR for your interface.
+
+HFLink changes the dial over CAT and checks the radio’s frequency before sending. Set USB or the appropriate USB data mode and audio routing on the radio. Hamlib models are exposed here for serial COM connections. Check each model’s capabilities for CAT PTT and split readback. [Hamlib supported radios](https://github.com/Hamlib/Hamlib/wiki/Supported-Radios) · [Bundled Hamlib 4.7.2 and source](https://github.com/Hamlib/Hamlib/releases/tag/4.7.2)
 
 ### Select a receive audio channel
 

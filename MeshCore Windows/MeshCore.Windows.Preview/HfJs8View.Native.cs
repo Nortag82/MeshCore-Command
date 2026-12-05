@@ -9,7 +9,7 @@ namespace MeshCore.Windows.Preview;
 internal sealed partial class HfJs8View
 {
     private CancellationTokenSource? _nativeRxStop, _nativeTxStop;
-    private bool _icomRxUnconfirmed;
+    private bool _catRxUnconfirmed;
     private Task? _nativeRx, _nativeTx;
     private readonly List<NativeMessage> _nativeMessages = [];
     private readonly Queue<NativeAcknowledgement> _nativeAcknowledgements = new();
@@ -80,16 +80,24 @@ internal sealed partial class HfJs8View
         });
         try
         {
-            if (station.CatRadio == Js8CatRadio.IcomIc7610)
+            if (station.CatRadio is Js8CatRadio.IcomIc7610 or Js8CatRadio.Hamlib)
             {
-                SetStatus("Setting the IC-7610 dial and USB-D1 mode…");
+                SetStatus("Setting the radio dial via CAT…");
                 await Task.Run(() =>
                 {
-                    using var radio = new IcomIc7610(station);
-                    radio.Tune(station.DialHz);
+                    if (station.CatRadio == Js8CatRadio.IcomIc7610)
+                    {
+                        using var radio = new IcomIc7610(station);
+                        radio.Tune(station.DialHz);
+                    }
+                    else
+                    {
+                        using var radio = new HamlibRig(station);
+                        radio.Tune(station.DialHz);
+                    }
                 }, stop);
                 stop.ThrowIfCancellationRequested();
-                _icomRxUnconfirmed = false;
+                _catRxUnconfirmed = false;
             }
             await Task.Run(() => Js8LiveReceiver.RunAsync(executable, station.Input, station.Speed, station.Offset,
                 status, level, decoded, stop, useClean: true, selection: station.ReceiveChannel), stop);
@@ -185,9 +193,9 @@ internal sealed partial class HfJs8View
             _activity.Text = "TX active";
             await Js8LabTransmitter.PlayAsync(station, wav, station.Speed, frames, SetStatus, stop);
         }
-        catch (IcomPttReleaseException error)
+        catch (HfCatReleaseException error)
         {
-            HaltAfterUnconfirmedIcomReceive(error);
+            HaltAfterUnconfirmedCatReceive(error);
             throw;
         }
         finally
@@ -197,9 +205,9 @@ internal sealed partial class HfJs8View
         }
     }
 
-    private void HaltAfterUnconfirmedIcomReceive(IcomPttReleaseException error)
+    private void HaltAfterUnconfirmedCatReceive(HfCatReleaseException error)
     {
-        _icomRxUnconfirmed = _txHalted = true;
+        _catRxUnconfirmed = _txHalted = true;
         StopSchedules();
         ClearNativeAcknowledgements();
         SetStatus(error.Message);

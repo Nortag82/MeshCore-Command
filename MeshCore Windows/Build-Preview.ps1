@@ -24,6 +24,7 @@ try {
     }
     & $dotnet run --project (Join-Path $PSScriptRoot 'MeshCore.Windows.Core.Tests') --configuration Release
     if ($LASTEXITCODE -ne 0) { throw 'Native core tests failed.' }
+    & (Join-Path $PSScriptRoot 'Fetch-Hamlib.ps1')
     & $dotnet publish (Join-Path $PSScriptRoot 'MeshCore.Windows.Preview') --configuration Release --runtime win-x64 --self-contained true `
         -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true --output $output
     if ($LASTEXITCODE -ne 0) { throw 'Preview publish failed.' }

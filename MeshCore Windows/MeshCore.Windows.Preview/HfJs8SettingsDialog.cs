@@ -51,9 +51,24 @@ internal sealed class HfJs8SettingsDialog : Form
         receiveChannel.SelectedIndex = (int)(station?.ReceiveChannel ?? HfReceiveChannel.Mix);
         var output = AudioDevices(DataFlow.Render, station?.Output);
         var ptt = Choices(["VOX", "RTS", "DTR", "CAT"]);
-        var rig = Choices(["Manual tuning", "Yaesu FT-450 (legacy)", "Icom IC-7610"]);
-        rig.SelectedIndex = station?.CatRadio == Js8CatRadio.IcomIc7610 ? 2 :
-            string.IsNullOrEmpty(station?.CatPort) ? 0 : 1;
+        var models = HamlibRig.Models();
+        var rig = Choices(["Manual tuning", "Yaesu FT-450 (legacy)", "Icom IC-7610 (CI-V)", .. models]);
+        rig.Name = "hfLinkCatRadio";
+        rig.AutoCompleteSource = AutoCompleteSource.ListItems;
+        rig.AutoCompleteMode = AutoCompleteMode.SuggestAppend;
+        rig.SelectedItem = models.FirstOrDefault(model => model.Id == station?.HamlibModel);
+        if (station is { CatRadio: Js8CatRadio.Hamlib } && rig.SelectedItem is null)
+        {
+            rig.Items.Add(new HamlibRig.Model(station.HamlibModel, $"Hamlib model {station.HamlibModel} (unavailable)"));
+            rig.SelectedIndex = rig.Items.Count - 1;
+        }
+        else if (station?.CatRadio != Js8CatRadio.Hamlib)
+        {
+            if (station?.CatRadio == Js8CatRadio.IcomIc7610) rig.SelectedIndex = 2;
+            else if (string.IsNullOrEmpty(station?.CatPort)) rig.SelectedIndex = 0;
+            else if (models.FirstOrDefault(model => model.Id == 1027) is { } ft450) rig.SelectedItem = ft450;
+            else rig.SelectedIndex = 1;
+        }
         ptt.SelectedItem = station?.Ptt;
         var serial = new ComboBox { DropDownStyle = ComboBoxStyle.DropDown, Text = station?.SerialPort ?? "" };
         serial.Items.AddRange(SerialPort.GetPortNames().Order().Cast<object>().ToArray());
@@ -62,19 +77,26 @@ internal sealed class HfJs8SettingsDialog : Form
         var cat = new ComboBox { DropDownStyle = ComboBoxStyle.DropDown, Text = station?.CatPort ?? "" };
         cat.Items.AddRange(serial.Items.Cast<object>().ToArray());
         var baud = Choices([]);
+        const string modelBaud = "Radio default";
         var address = new NumericUpDown { Hexadecimal = true, Minimum = 1, Maximum = 0xEF, Value = station?.CiVAddress ?? 0x98 };
         void UpdateCatControls()
         {
-            bool icom = rig.SelectedIndex == 2;
+            bool icom = rig.SelectedIndex == 2, hamlib = rig.SelectedItem is HamlibRig.Model;
             cat.Enabled = baud.Enabled = rig.SelectedIndex != 0;
             address.Enabled = icom;
-            int previousBaud = baud.SelectedItem is int rate ? rate : station?.CatBaud ?? 4800;
+            object previousBaud = baud.SelectedItem ?? (station?.CatRadio == Js8CatRadio.Hamlib && station.CatBaud == 0
+                ? modelBaud : station?.CatBaud ?? 4800);
             baud.Items.Clear();
-            baud.Items.AddRange(icom ? [4800, 9600, 19200, 38400, 115200] : [4800, 9600, 19200, 38400]);
+            baud.Items.AddRange(hamlib ? [modelBaud, 1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400]
+                : icom ? [4800, 9600, 19200, 38400, 115200] : [4800, 9600, 19200, 38400]);
             baud.SelectedItem = baud.Items.Contains(previousBaud) ? previousBaud : 19200;
         }
         UpdateCatControls();
-        rig.SelectedIndexChanged += (_, _) => UpdateCatControls();
+        rig.SelectedIndexChanged += (_, _) =>
+        {
+            UpdateCatControls();
+            if (rig.SelectedItem is HamlibRig.Model) baud.SelectedItem = modelBaud;
+        };
         var dial = DialInput(station?.DialHz ?? 14_078_000);
         dial.Name = "hfLinkSettingsDial";
         var band = Choices(["Custom frequency", .. Bands]);
@@ -126,7 +148,7 @@ internal sealed class HfJs8SettingsDialog : Form
             control.AccessibleName = caption;
             layout.Controls.Add(control, 1, row);
         }
-        var note = new Label { Text = "With Manual tuning, set the frequency and USB mode on the radio.\nFor the IC-7610, match the CI-V settings and select CAT to key TX over USB.\nStart repeating broadcasts from Chat. Heartbeat controls are on the HFLink toolbar.\nCQ auto-reply must be enabled again after changing bands, stopping the modem or restarting Command.", AutoSize = true, Margin = new Padding(3, 8, 3, 4) };
+        var note = new Label { Text = "With Manual tuning, set the frequency and USB mode on the radio.\nWith a Hamlib model, set the radio’s USB or data mode on the rig. For CAT PTT, select CAT.\nStart repeating broadcasts from Chat. Heartbeat controls are on the HFLink toolbar.\nCQ auto-reply must be enabled again after changing bands, stopping the modem or restarting Command.", AutoSize = true, Margin = new Padding(3, 8, 3, 4) };
         layout.Controls.Add(note);
         layout.SetColumnSpan(note, 2);
         var save = new HfLinkTheme.ActionButton { Text = "Save and start modem", AutoSize = true, Primary = true };
@@ -147,15 +169,19 @@ internal sealed class HfJs8SettingsDialog : Form
         {
             try
             {
+                var model = rig.SelectedItem as HamlibRig.Model;
+                if (model is not null && !models.Contains(model))
+                    throw new ArgumentException("This Hamlib model is unavailable. Reinstall MeshCore Command or select another radio.");
                 Settings = (settings with { PublicGroup = group.Text, Relay = relay.Text,
                     HeartbeatMinutes = (int)heartbeatMinutes.Value, RetryOnHeartbeat = retry.Checked,
                     BroadcastSchedule = string.IsNullOrWhiteSpace(repeatText.Text) ? null : new(repeatText.Text, (int)repeatMinutes.Value),
                     Station = new(call.Text, grid.Text, (input.SelectedItem as Device)?.Id ?? "", (output.SelectedItem as Device)?.Id ?? "",
                         ptt.SelectedItem as string ?? "", serial.Text, delay.Value, ((Speed)speed.SelectedItem!).Value, (int)offset.Value, auto.Checked,
-                        (int)(dial.Value * 1_000_000), rig.SelectedIndex == 0 ? "" : cat.Text, (int)baud.SelectedItem!,
+                        (int)(dial.Value * 1_000_000), rig.SelectedIndex == 0 ? "" : cat.Text, baud.SelectedItem is int rate ? rate : 0,
                         station?.TxAudioAttenuationDb ?? 0, info.Text,
-                        rig.SelectedIndex == 2 ? Js8CatRadio.IcomIc7610 : Js8CatRadio.YaesuFt450, (int)address.Value,
-                        (HfReceiveChannel)receiveChannel.SelectedIndex) }).Validate();
+                        model is not null ? Js8CatRadio.Hamlib : rig.SelectedIndex == 2 ? Js8CatRadio.IcomIc7610 : Js8CatRadio.YaesuFt450,
+                        (int)address.Value,
+                        (HfReceiveChannel)receiveChannel.SelectedIndex, model?.Id ?? 0) }).Validate();
                 ReplyToCq = cq.Checked;
                 DialogResult = DialogResult.OK;
             }
