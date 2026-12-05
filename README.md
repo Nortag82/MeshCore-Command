@@ -30,6 +30,7 @@ Features depend on radio firmware, connectivity and node permissions. Terrain vi
 
 HFLink uses the bundled gfsk8 modem to exchange standard JS8 messages with regular JS8Call stations. Open **HFLink → Settings** to configure your callsign, grid, radio audio and PTT. Choose a JS8 band from the toolbar and tune your radio to the displayed frequency in USB.
 
+- **CAT radio control** — select a serial radio from the bundled Hamlib catalog or use the dedicated IC-7610 option. Select Left, Right or Mix for receive audio.
 - **CQ and heartbeats** — select **CQ…** and confirm to call `@ALLCALL` using your callsign and grid. Send a single heartbeat with **HB Now**, or use **Start heartbeat…** for a schedule. Automatic CQ replies are an opt-in setting.
 - **Chat and Inbox** — Chat shows received band activity, public broadcasts and the full text of your outgoing messages and automatic CQ replies. Use the composer in Chat for a public broadcast. Inbox handles directed messages, delivery status and relay retrieval.
 - **Contacts and Stats** — Contacts lets you search by callsign or grid and maps heard stations with reported grids. Stats counts two-way contacts, message ACKs and heartbeat replies. Its offline map highlights the countries and territories represented by those contacts.
@@ -50,7 +51,7 @@ There are tradeoffs. Packet routing information and traffic patterns remain obse
 
 ## Download for Windows
 
-Download the [version 2.0.97 Windows installer](https://github.com/Nortag82/MeshCore-Command/releases/tag/v2.0.97) or update from **Settings** in the native app. The legacy Python updater can offer the [2.0.43 migration release](https://github.com/Nortag82/MeshCore-Command/releases/tag/v2.0.43). Back up important data first and see the [Windows quick start](docs/NATIVE-TEST-QUICKSTART.md) and [upgrade notes](MeshCore%20Windows/LEGACY-UPGRADE.md). The Python and native apps keep separate profiles. Setup checks for WebView2 and offers to install it from Microsoft if needed. The installer and bundled firmware are unsigned. Use the exact board option and back up radio data before flashing.
+Download the [version 2.0.98 Windows installer](https://github.com/Nortag82/MeshCore-Command/releases/tag/v2.0.98) or update from **Settings** in the native app. The legacy Python updater can offer the [2.0.43 migration release](https://github.com/Nortag82/MeshCore-Command/releases/tag/v2.0.43). Back up important data first and see the [Windows quick start](docs/NATIVE-TEST-QUICKSTART.md) and [upgrade notes](MeshCore%20Windows/LEGACY-UPGRADE.md). The Python and native apps keep separate profiles. Setup checks for WebView2 and offers to install it from Microsoft if needed. The installer and bundled firmware are unsigned. Use the exact board option and back up radio data before flashing.
 
 ## Android test app
 
