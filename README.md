@@ -1,6 +1,6 @@
 # MeshCore Command
 
-> **Windows release 2.0.96** fixes overlapping message bubbles when editing a channel. [Windows quick start](docs/NATIVE-TEST-QUICKSTART.md)
+> **Windows release 2.0.97** shows channel types and lets you copy channel invites from Messages. [Windows quick start](docs/NATIVE-TEST-QUICKSTART.md)
 
 A Windows companion for MeshCore radios, with Wi-Fi, Bluetooth and USB connections, messaging, repeater monitoring, terrain planning and a shared situation map. An experimental Android Bluetooth companion is also included.
 
@@ -13,7 +13,7 @@ The native Windows application is in `MeshCore Windows/`; the previous Python de
 
 MeshCore Command brings messaging, radio management and mapping together in a desktop workspace built for MeshCore users.
 
-- **Messages and channels** — chat directly, join channels and communicate with room servers. Search conversations, track unread messages and use word alerts.
+- **Messages and channels** — chat directly, join channels and communicate with room servers. Search conversations, track unread messages and use word alerts. See each channel’s type and copy an invite from **Share channel**.
 - **Secure Coms** — add an AES-256-GCM app-to-app encryption layer to MeshCore direct messages. Exchange messages with verified contacts or send individually to everyone in a local group; compatible Command installations and privately exchanged secrets are required.
 - **Secure Situation Map** — use the same Secure Coms protection to share markers, areas and opt-in GPS positions with verified contacts or groups. Track confirmations and retry individual objects. Send waypoints with optional live GPS bearing and distance, and save desktop maps for offline use.
 - **Repeater management and monitoring** — search nodes, manage compatible repeaters, view available telemetry and schedule checks. Monitoring cards include a seven-day voltage graph.
@@ -50,7 +50,7 @@ There are tradeoffs. Packet routing information and traffic patterns remain obse
 
 ## Download for Windows
 
-Download the [version 2.0.96 Windows installer](https://github.com/Nortag82/MeshCore-Command/releases/tag/v2.0.96) or update from **Settings** in the native app. The legacy Python updater can offer the [2.0.43 migration release](https://github.com/Nortag82/MeshCore-Command/releases/tag/v2.0.43). Back up important data first and see the [Windows quick start](docs/NATIVE-TEST-QUICKSTART.md) and [upgrade notes](MeshCore%20Windows/LEGACY-UPGRADE.md). The Python and native apps keep separate profiles. Setup checks for WebView2 and offers to install it from Microsoft if needed. The installer and bundled firmware are unsigned. Use the exact board option and back up radio data before flashing.
+Download the [version 2.0.97 Windows installer](https://github.com/Nortag82/MeshCore-Command/releases/tag/v2.0.97) or update from **Settings** in the native app. The legacy Python updater can offer the [2.0.43 migration release](https://github.com/Nortag82/MeshCore-Command/releases/tag/v2.0.43). Back up important data first and see the [Windows quick start](docs/NATIVE-TEST-QUICKSTART.md) and [upgrade notes](MeshCore%20Windows/LEGACY-UPGRADE.md). The Python and native apps keep separate profiles. Setup checks for WebView2 and offers to install it from Microsoft if needed. The installer and bundled firmware are unsigned. Use the exact board option and back up radio data before flashing.
 
 ## Android test app
 

@@ -787,6 +787,29 @@ internal sealed class PreviewWindow : Form
                                     Console.Error.WriteLine("Channel editor layout check failed: " + editLayout);
                                     Environment.ExitCode = 1;
                                 }
+                                string share = await _web.CoreWebView2.ExecuteScriptAsync("""
+                                    (() => {
+                                        const doc = document.querySelector('iframe').contentDocument;
+                                        const button = doc.getElementById('conversation-share-channel');
+                                        const dialog = doc.getElementById('channel-share-dialog');
+                                        const link = doc.getElementById('channel-share-link');
+                                        if (!doc.getElementById('conversation-subtitle').textContent.startsWith('Public channel') ||
+                                            button.disabled || button.hidden) return false;
+                                        button.click();
+                                        if (!dialog.open || !link.hidden || link.value) return false;
+                                        doc.getElementById('channel-share-reveal').click();
+                                        const invite = new URL(link.value);
+                                        dialog.close();
+                                        return invite.protocol === 'meshcore:' && invite.hostname === 'channel' &&
+                                            invite.pathname === '/add' && invite.searchParams.get('name') === 'Public' &&
+                                            invite.searchParams.get('secret') === '8b3387e9c5cdea6ac9e5edbaa115cd72';
+                                    })()
+                                    """);
+                                if (share != "true")
+                                {
+                                    Console.Error.WriteLine("Channel share dialog check failed: " + share);
+                                    Environment.ExitCode = 1;
+                                }
                             }
                             if (_integrationIp is null && !_seedHistory && Environment.ExitCode == 0)
                             {
@@ -1862,7 +1885,7 @@ internal sealed class SyntheticBoard(string message, Func<bool>? canDeliver = nu
             case 4: writer.Write((byte)4); writer.Write((uint)0); break;
             case 20: writer.Write((byte)12); writer.Write((ushort)4000); break;
             case 31 when request.Length > 1 && request[1] == 0:
-                writer.Write((byte)18); writer.Write((byte)0); var name = new byte[32]; Encoding.UTF8.GetBytes("Public").CopyTo(name, 0); writer.Write(name); writer.Write(new byte[16]); break;
+                writer.Write((byte)18); writer.Write((byte)0); var name = new byte[32]; Encoding.UTF8.GetBytes("Public").CopyTo(name, 0); writer.Write(name); writer.Write(Convert.FromHexString("8b3387e9c5cdea6ac9e5edbaa115cd72")); break;
             case 10 when !_messageSent:
                 _messageSent = true; writer.Write((byte)8); writer.Write((byte)0); writer.Write((byte)0); writer.Write((byte)0);
                 writer.Write((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds()); writer.Write(Encoding.UTF8.GetBytes("Synthetic: " + message + "\0")); break;

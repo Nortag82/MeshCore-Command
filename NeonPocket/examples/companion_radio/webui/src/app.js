@@ -5,6 +5,8 @@ import {createSettingsLocationMap} from './settings-location-map.js';
 import {setRadioLocation} from './radio-location.js';
 import {rebootLocalRadio} from './radio-reboot.js';
 import {channelSender,parseContactCard,importContactCard} from './channel-contact.js';
+import {channelTypeLabels, describeChannel, publicChannelSecret, hashtagChannelSecret, parseChannelSecret,
+  parseChannelInvite, channelShareDetails} from './channel-details.js';
 import {sendFloodMessage} from './flood-message.js';
 import {CLEANUP_SETTING,protectedContacts,oldestContact,contactArguments,replaceContact} from './contact-cleanup.js';
 import {readRepeatEligibility,setCompanionRepeat} from './repeat-mode.js';
@@ -636,11 +638,17 @@ function saveConversationLabel(key, label) {
   if (label) labels[key]=label; else delete labels[key];
   localStorage.setItem(store,JSON.stringify(labels));
 }
+const describeChannels = channels => Promise.all(channels.filter(channel => channel.name).map(describeChannel));
+const channelTypeLabel = channel => channelTypeLabels[channel.type] || channelTypeLabels.channel;
+
 function channelDisplayName(name) { return name === 'Public' ? '#Public' : name || 'Unnamed channel'; }
+function channelConversation(channel) {
+  return { key: channelKey(channel), name: channelDisplayName(channel.name), subtitle: channelTypeLabel(channel), avatar: "#", channel };
+}
 function targetInfo(key) {
   if (key.startsWith("ch:")) {
     const channel = state.channels.find((item) => channelKey(item) === key);
-    return channel ? { key, name: channelDisplayName(channel.name), subtitle: "Mesh channel", avatar: "#", channel } : null;
+    return channel ? channelConversation(channel) : null;
   }
   if (key.startsWith("room:")) {
     const room = state.contacts.find((item) => item.type === 3 && `room:${hex(item.publicKey)}` === key);
@@ -897,7 +905,7 @@ async function syncAll() {
     try { await syncRadioClock(); } catch { toast("Radio clock could not be synchronised. Check your PC's date and time.", "error"); }
     loadHistoryForNode();
     await refreshContacts();
-    try { state.channels = (await connection.getChannels()).filter((item) => item.name); } catch { state.channels = []; }
+    try { state.channels = await describeChannels(await connection.getChannels()); } catch { state.channels = []; }
     normalizeTargets();
     incomingNotificationsReady = true;
     for (const item of pendingIncomingMessages.splice(0)) ingestWaiting(item);
@@ -1081,7 +1089,7 @@ function renderMessages() {
     items.push(item);
   }
   const targets = messageTab === "rooms" ? roomTools.targets() : messageTab === "channels"
-    ? state.channels.map((channel) => ({ key: channelKey(channel), name: channelDisplayName(channel.name), subtitle: "Channel", avatar: "#" }))
+    ? state.channels.map(channelConversation)
     : state.contacts.filter(contact => contact.type === 1 && (state.selected === contactKey(contact) || messagesByKey.has(contactKey(contact)))).map(contact => ({ key: contactKey(contact), name: conversationLabel(contactKey(contact), contact.advName || "Unnamed contact"), subtitle: "Direct", avatar: initials(contact.advName) }));
   // Retain access to unread history when a contact, room or channel is absent from the radio.
   const knownKeys = new Set(targets.map(target => target.key));
@@ -1112,7 +1120,7 @@ function renderMessages() {
     button.type = "button";
     const avatar = element("span", "avatar", target.avatar);
     const copy = element("span", "thread-copy");
-    copy.append(element("strong", "", target.name), element("small", "", (channelIsMuted(target.key) ? "Muted · " : "") + (latest?.text || target.subtitle)));
+    copy.append(element("strong", "", target.name), element("small", "", [target.channel && target.subtitle, channelIsMuted(target.key) && "Muted", latest?.text || (!target.channel && target.subtitle)].filter(Boolean).join(" · ")));
     const meta = unread ? element("span", "thread-badge", unread) : element("time", "thread-time", latest ? formatClock(latest.timestamp) : "");
     button.append(avatar, copy, meta);
     button.addEventListener("click", () => selectTarget(target.key));
@@ -1145,7 +1153,10 @@ function renderMessages() {
   text("conversation-mark-read", `Mark all read (${selectedUnread})`);
   text("conversation-title", display?.name || "Choose a conversation");
   const muted = channelIsMuted(state.selected);
-  text("conversation-subtitle", info?.channel ? `Mesh channel · scope ${channelScope(state.selected) === "default" ? "radio default" : channelScope(state.selected)}${muted ? " · muted" : ""}` : display?.subtitle || "Channel or direct contact");
+  text("conversation-subtitle", info?.channel ? `${info.subtitle} · scope ${channelScope(state.selected) === "default" ? "radio default" : channelScope(state.selected)}${muted ? " · muted" : ""}` : display?.subtitle || "Channel or direct contact");
+  const shareButton = $("conversation-share-channel");
+  shareButton.hidden = !info?.channel;
+  shareButton.disabled = !state.connected || info?.channel?.secret?.length !== 16 || !info.channel.secret.some(byte => byte !== 0);
   $("conversation-edit").hidden = !info;
   $("conversation-delete").hidden = !info;
   $("conversation-edit").disabled = !info || !state.connected;
@@ -1763,7 +1774,7 @@ settingForm("channel-settings-form", async () => {
   const slot = Number($("setting-channel-slot").value);
   if (state.channels.some(c => c.channelIdx === slot) && !confirm(`Replace channel in slot ${slot}?`)) throw new Error("Channel change cancelled");
   await connection.setChannel(slot, name, secret);
-  state.channels = (await connection.getChannels()).filter(c => c.name);
+  state.channels = await describeChannels(await connection.getChannels());
   normalizeTargets(); renderMessages();
 });
 
@@ -1774,50 +1785,102 @@ function channelTypeChanged() {
   $("channel-add-help").textContent = type === "hashtag" ? "Hashtag keys are derived from the exact channel name. Anyone who knows it can read the channel." : type === "private" ? "Share the name and key securely with other members. Copy a generated key before leaving this page." : "The standard MeshCore public channel is readable by anyone.";
 }
 $("channel-add-type").addEventListener("change", channelTypeChanged);
-$("channel-invite").addEventListener("input", event => {
+let importedChannel;
+$("channel-invite").addEventListener("input", async event => {
   const value = event.target.value.trim();
+  importedChannel = undefined;
   if (!value) return;
   try {
-    const invite = new URL(value);
-    if (invite.protocol !== "meshcore:" || invite.hostname !== "channel" || invite.pathname !== "/add") throw Error("Paste a valid MeshCore channel invite link.");
-    const names = invite.searchParams.getAll("name"), secrets = invite.searchParams.getAll("secret");
-    if (names.length !== 1 || secrets.length !== 1 || !names[0].trim() || names[0].trim().startsWith("#")) throw Error("The invite must contain one private channel name and key.");
-    if (encoder.encode(names[0].trim()).length > 31 || /[\x00-\x1f\x7f]/.test(names[0])) throw Error("The invite channel name is invalid or too long.");
-    parseChannelSecret(secrets[0]);
-    $("channel-add-type").value = "private"; channelTypeChanged();
-    $("channel-add-name").value = names[0].trim(); $("channel-add-key").value = secrets[0];
-    event.target.value = ""; $("channel-add-status").textContent = "Invite loaded. Check the name, then add the channel.";
+    const channel = await describeChannel(parseChannelInvite(value));
+    if (event.target.value.trim() !== value) return;
+    importedChannel = channel;
+    $("channel-add-type").value = channel.type === "hashtag" || (channel.type === "public" && channel.name === "Public")
+      ? channel.type : "private";
+    channelTypeChanged();
+    $("channel-add-name").value = channel.name;
+    $("channel-add-key").value = hex(channel.secret);
+    event.target.value = "";
+    $("channel-add-status").textContent = "Invite loaded. Check the name, then add the channel.";
   } catch (error) { $("channel-add-status").textContent = error?.message || "Invalid channel invite."; }
 });
-$("channel-generate").addEventListener("click", () => { const secret = new Uint8Array(16); crypto.getRandomValues(secret); $("channel-add-key").value = hex(secret); $("channel-add-status").textContent = "Key generated. Copy it and share it securely with members."; });
-function parseChannelSecret(value) {
-  const input = value.trim(); let bytes;
-  if (/^[0-9a-f]{32}$/i.test(input)) bytes = new Uint8Array(input.match(/../g).map(v => parseInt(v,16)));
-  else { try { const decoded = atob(input); bytes = Uint8Array.from(decoded, c => c.charCodeAt(0)); } catch { throw Error("Enter a 16-byte key as 32 hexadecimal characters or base64."); } }
-  if (bytes.length !== 16 || bytes.every(b => b === 0)) throw Error("Enter a non-zero 16-byte channel key.");
-  return bytes;
+
+const channelShare = $("channel-share-dialog");
+let sharedChannel;
+$("conversation-share-channel").onclick = () => {
+  const channel = state.connected ? targetInfo(state.selected)?.channel : null;
+  if (!channel) return;
+  try {
+    const content = channelShareDetails(channel);
+    sharedChannel = { channel, ...content };
+    text("channel-share-name", channel.name);
+    text("channel-share-type", channelTypeLabel(channel));
+    text("channel-share-hint", channel.type === "private" || channel.type === "channel"
+      ? "The invite includes the shared key. Send it privately to the people you want to add."
+      : "Share the invite or provide the channel name and key.");
+    text("channel-share-status", "");
+    channelShare.showModal();
+  } catch (error) { toast(error.message, "error"); }
+};
+
+async function copyChannelShare(field) {
+  if (!sharedChannel || !state.connected || window.__MCC_BOARD_ACTIVE === false ||
+      targetInfo(state.selected)?.channel !== sharedChannel.channel) {
+    text("channel-share-status", "The radio or channel changed. Open Share channel again.");
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(sharedChannel[field]);
+    if (channelShare.open) text("channel-share-status", field === "invite" ? "Invite link copied." : "Channel name and key copied.");
+  } catch {
+    if (channelShare.open) text("channel-share-status", "Clipboard unavailable. Select Show invite link to copy it manually.");
+  }
 }
+$("channel-share-copy").onclick = () => copyChannelShare("invite");
+$("channel-share-copy-details").onclick = () => copyChannelShare("details");
+$("channel-share-reveal").onclick = () => {
+  if (!sharedChannel || !state.connected || window.__MCC_BOARD_ACTIVE === false ||
+      targetInfo(state.selected)?.channel !== sharedChannel.channel) return;
+  const link = $("channel-share-link");
+  link.value = sharedChannel.invite;
+  link.hidden = false;
+  link.select();
+};
+channelShare.addEventListener("close", () => {
+  sharedChannel = undefined;
+  const link = $("channel-share-link");
+  link.value = "";
+  link.hidden = true;
+});
+
+$("channel-generate").addEventListener("click", () => { const secret = new Uint8Array(16); crypto.getRandomValues(secret); $("channel-add-key").value = hex(secret); $("channel-add-status").textContent = "Key generated. Copy it and share it securely with members."; });
 $("channel-add-form").addEventListener("submit", async event => {
   event.preventDefault(); const status = $("channel-add-status"), button = event.currentTarget.querySelector('button[type="submit"]');
   if (!state.connected) { status.textContent = "Connect the radio first."; return; }
   button.disabled = true; status.textContent = "Checking radio channel slots…";
   try {
     const type = $("channel-add-type").value; let name = $("channel-add-name").value.trim(), secret;
-    if (type === "public") { name = "Public"; secret = parseChannelSecret("8b3387e9c5cdea6ac9e5edbaa115cd72"); }
-    else if (type === "hashtag") { if (!name.startsWith("#")) name = "#" + name; if (name === "#") throw Error("Enter a hashtag channel name."); secret = new Uint8Array((await crypto.subtle.digest("SHA-256", encoder.encode(name))).slice(0,16)); }
-    else { if (!name || name.startsWith("#")) throw Error("Enter a private channel name without #."); secret = parseChannelSecret($("channel-add-key").value); }
+    if (type === "public") { name = "Public"; secret = publicChannelSecret(); }
+    else if (type === "hashtag") { if (!name.startsWith("#")) name = "#" + name; if (name === "#") throw Error("Enter a hashtag channel name."); secret = await hashtagChannelSecret(name); }
+    else {
+      secret = parseChannelSecret($("channel-add-key").value);
+      if (!name || (name.startsWith("#") && (importedChannel?.name !== name || hex(importedChannel.secret) !== hex(secret))))
+        throw Error("Enter a private channel name without #, or use the exact details from its invite.");
+    }
     if (encoder.encode(name).length > 31 || /[\x00-\x1f]/.test(name)) throw Error("Channel name must be 1–31 UTF-8 bytes and contain no control characters.");
+    const radio = connection, identity = historyKey();
     const result = await exclusive(async () => {
-      const slots = await connection.getChannels();
+      if (connection !== radio || historyKey() !== identity) throw Error("Radio changed.");
+      const slots = await radio.getChannels();
       if (!slots.length) throw Error("Could not read channel slots from the radio.");
       if (slots.some(c => c.name === name)) throw Error("This channel name is already on the radio.");
       const empty = slots.find(c => !c.name && c.secret?.length === 16 && c.secret.every(byte => byte === 0));
       if (!empty) throw Error("No empty channel slot is available on the radio.");
-      await connection.setChannel(empty.channelIdx, name, secret);
-      const saved = await connection.getChannel(empty.channelIdx);
+      await radio.setChannel(empty.channelIdx, name, secret);
+      const saved = await radio.getChannel(empty.channelIdx);
       if (saved.name !== name || saved.secret?.length !== 16 || !saved.secret.every((b,i) => b === secret[i])) throw Error("The radio did not confirm the saved channel. Refresh before retrying.");
-      return { slot: empty.channelIdx, channels: slots.map(c => c.channelIdx === empty.channelIdx ? saved : c).filter(c => c.name) };
+      return { slot: empty.channelIdx, channels: await describeChannels(slots.map(c => c.channelIdx === empty.channelIdx ? saved : c)) };
     });
+    if (connection !== radio || historyKey() !== identity) throw Error("Radio changed after saving; refresh channels.");
     state.channels = result.channels; selectTarget(`ch:${result.slot}`); fillMeshSettings();
     status.textContent = `Added ${name} in slot ${result.slot}.` + (type === "private" ? " Keep a copy of the key for other members." : "");
   } catch (error) { status.textContent = error?.message || "Could not add channel."; }
@@ -1855,7 +1918,7 @@ $("conversation-edit-form").onsubmit=async event=>{
     const secret=newSecret||before.secret;if(secret?.length!==16)throw Error('Could not read the current channel key.');
     await radio.setChannel(slot,label,secret);const saved=await radio.getChannel(slot);
     if(saved.name!==label||saved.secret?.length!==16||!secret.every((b,i)=>saved.secret[i]===b))throw Error('Channel write was not verified. Refresh the radio before trying again.');
-    return all.map(c=>c.channelIdx===slot?saved:c).filter(c=>c.name);
+    return describeChannels(all.map(c=>c.channelIdx===slot?saved:c));
    });
    if(connection!==radio||historyKey()!==identity)throw Error('Radio changed after saving; refresh channels.');
    state.channels=slots;$("conversation-edit-key").value='';fillMeshSettings();toast('Channel updated on the radio.');
@@ -1878,7 +1941,7 @@ $("conversation-delete").onclick=async()=>{
     if(before.name!==expected.name||(expected.secret?.length===16&&!expected.secret.every((b,i)=>b===before.secret?.[i])))throw Error('Channel changed on the radio. Refresh and try again.');
     await radio.setChannel(slot,'',new Uint8Array(16));const saved=await radio.getChannel(slot);
     if(saved.name||saved.secret?.length!==16||!saved.secret.every(b=>b===0))throw Error('Channel removal was not verified. Refresh the radio.');
-    return (await radio.getChannels()).filter(c=>c.name);
+    return describeChannels(await radio.getChannels());
    });if(connection!==radio||historyKey()!==identity)throw Error('Radio changed; refresh channels.');state.channels=slots;fillMeshSettings();
   }else if(info.room){await roomTools.removeRoom(info.contact);}
   if(historyKey()!==identity)throw Error('Radio changed.');state.messages=state.messages.filter(m=>m.key!==key);persistHistory();saveConversationLabel(key,'');

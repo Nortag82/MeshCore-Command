@@ -16,6 +16,8 @@ Use **+ Board** to add a compatible Wi-Fi, Bluetooth or USB companion. For a sav
 
 To find a missing chat contact, ask the person to send a flood advert from the radio you want to reach. You can also right-click an incoming channel message and choose **Find or add sender**. Channel sender names are unverified: to import a missing sender, obtain their `meshcore://` contact card separately and compare its public key with them before trusting it.
 
+In **Messages → Channels**, the channel list and conversation header show **Public channel**, **Hashtag channel**, or **Private channel** based on the saved key. Select **Share channel** to copy a MeshCore invite link, or copy the name and key for manual setup. The recipient can paste an invite into **Add channel → Channel invite link**. Share private invites only with the people you want to give access to the channel.
+
 ## HFLink
 
 1. Open **HFLink → Settings** and set your callsign, Maidenhead locator, radio audio input and output, and PTT. Select **Save and start modem** to start the bundled JS8 modem.
