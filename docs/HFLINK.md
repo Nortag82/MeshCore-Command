@@ -16,7 +16,7 @@ Right-click **HFLink** in the board toolbar and select **Undock HFLink** to use 
 ## Inbox and heard stations
 
 - **Inbox** shows directed messages received by HFLink. To send, enter a callsign and message, press **Enter** or select **Send direct…**, and confirm.
-- **Contacts** lists stations HFLink hears and shows their last-heard times, available signal reports and reported Maidenhead locators. The map beside the list includes a built-in offline world basemap with country boundaries and names. Select a callsign to centre its approximate Maidenhead location. The map also shows the country or territory when the centre of that grid square falls on mapped land. Choose **Show all on map** to fit all located contacts. Use **Online map** for OpenStreetMap tiles or **Offline map** to return to the bundled world map. If you have a regional offline map selected in Command, turn it on using the HFLink map’s layer control while offline. Contacts without a locator still appear in the list. Choose **Message station** to address the selected callsign.
+- **Contacts** lists stations HFLink hears and shows their last-heard times, available signal reports and reported Maidenhead locators. Use the search field above the list to filter by callsign or locator. Clear the field to restore the full list. The map beside the list includes a built-in offline world basemap with country boundaries and names. Select a callsign to centre its approximate Maidenhead location. The map also shows the country or territory when the centre of that grid square falls on mapped land. Choose **Show all on map** to fit all located contacts. Use **Online map** for OpenStreetMap tiles or **Offline map** to return to the bundled world map. If you have a regional offline map selected in Command, turn it on using the HFLink map’s layer control while offline. Contacts without a locator still appear in the list. Choose **Message station** to address the selected callsign.
 - Tick **Command contact** in a callsign’s row when you know they use MeshCore Command. HFLink saves the choice with the callsign. **Send standard JS8** remains available for any contact.
 - **Awaiting ACK** means HFLink sent the message and is listening for an acknowledgement.
 - In **HFLink → Settings → Heartbeat retry**, enable automatic retries for standard direct messages. If the bundled modem hears the recipient's heartbeat on the original dial frequency, HFLink can retry the saved message once. The message must have been awaiting an ACK for at least two minutes and no longer than a day. HFLink skips the retry if the ACK arrives or if multiple recent messages could match the same ACK. Use **Resend** in Inbox for another attempt.
@@ -63,8 +63,6 @@ Open **Chat** in HFLink to start a broadcast draft. Type the message, select **B
 
 To repeat a broadcast, set **Repeat broadcast text** and **Repeat interval (minutes)** in **HFLink → Settings**, then choose **Start repeat…** on **Chat** and confirm the group, text and dial. The first send is after one interval. HFLink skips an interval if the modem is busy. Use **Stop repeat** to end the schedule, or **Stop TX** to stop the schedule and request a transmit halt. Repeat settings are saved. Starting Command never arms them automatically. Stop the schedule before tuning the radio manually.
 
-If the native decoder is available, open **HF Lab** in HFLink to decode a WAV or to start a separate receive-only decode using the HFLink audio input. [Native decoder details](../MeshCore%20Windows/Js8Native/README.md)
-
 Chat joins received frames when it can match them and shows gaps where parts are missing. Select **Hide heartbeats** to filter heartbeat traffic or **Search** to find keywords in saved Chat.
 
 Double-click a row in **Chat** or **Inbox** to read the saved text in a separate window. You can scroll, select and copy it. Press **Esc** to close the reader. A partial band decode opens with the text HFLink recovered. The **CQ reply TX** row records the full text of an outgoing automatic reply.
@@ -99,7 +97,9 @@ Relay requests are on-air transmissions. HFLink listens for relay responses and 
 
 See the [Mercury-based HFLink guide](https://github.com/Nortag82/MeshCore-Command/blob/v2.0.59/docs/HFLINK.md) for Windows 2.0.59.
 
-## HF Lab
+## HF Lab diagnostics
+
+For modem testing, launch `MeshCore.Windows.Preview.exe` with `--native-candidate --hf-lab` to show the diagnostic tab when the decoder is available. Normal operation uses the bundled modem directly.
 
 Choose **gfsk8-modem-clean** in HF Lab to decode a WAV or listen on the selected receive audio input. The **JS8Call v3.0.3** option is available for comparison with the same audio and mode.
 

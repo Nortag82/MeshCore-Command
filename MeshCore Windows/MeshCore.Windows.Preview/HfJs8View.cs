@@ -74,6 +74,11 @@ internal sealed partial class HfJs8View : UserControl
         Height = 84, PlaceholderText = "Select a message to read it."
     };
     private readonly HfVirtualGrid<ContactRow> _contactRows;
+    private readonly TextBox _contactSearch = new()
+    {
+        Name = "hfLinkContactSearch", Dock = DockStyle.Fill,
+        PlaceholderText = "Search callsigns or grid locators", AccessibleName = "Search HFLink contacts"
+    };
     private readonly HfVirtualGrid<ChatRow> _chatRows = new(row => row.Key,
         ("Time", row => row.Time.ToLocalTime().ToString("HH:mm:ss")),
         ("Dial", row => (row.Band?.Dial ?? row.Message?.Js8DialHz) is { } dial ? $"{dial / 1_000_000m:0.000000} MHz" : ""),
@@ -115,7 +120,7 @@ internal sealed partial class HfJs8View : UserControl
     private int? _relayMessageId;
 
     public HfJs8View(string directory, bool connectAllowed, Func<Task> returnToRadio, Action<HfMessage> received,
-        HfContactsMap? contactMap = null, Action<HfInboxUnread>? unreadChanged = null)
+        HfContactsMap? contactMap = null, Action<HfInboxUnread>? unreadChanged = null, bool showLab = false)
     {
         _store = new HfLink(Path.Combine(directory, "hflink-native.sqlite3"), stationSimulation: false);
         _settings = _store.Js8Settings();
@@ -128,7 +133,7 @@ internal sealed partial class HfJs8View : UserControl
         _destination.Text = drafts.Destination;
         _draft.Text = drafts.Direct;
         _broadcastDraft.Text = drafts.Broadcast;
-        string? phy = Js8PhyLab.Executable();
+        string? phy = showLab ? Js8PhyLab.Executable() : null;
         _connectAllowed = connectAllowed;
         _nativeAckTimer.Tick += async (_, _) => await SendPendingNativeAcknowledgementAsync();
         _received = received;
@@ -425,18 +430,24 @@ internal sealed partial class HfJs8View : UserControl
         {
             if (args.RowIndex >= 0) _contactMap?.FocusContact(_contactRows.ItemAt(args.RowIndex)?.Station.Callsign);
         };
-        var contactActions = Row(contactMessage, showAllContacts);
-        if (_contactMap is null) AddGrid(_contacts, _contactRows, contactActions);
+        _contactSearch.TextChanged += (_, _) =>
+        {
+            MarkRowsDirty(_contacts);
+            RefreshVisibleRows();
+        };
+        var list = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
+        list.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        list.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        list.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        list.Controls.Add(_contactSearch, 0, 0);
+        list.Controls.Add(_contactRows, 0, 1);
+        list.Controls.Add(Row(contactMessage, showAllContacts), 0, 2);
+        if (_contactMap is null) _contacts.Controls.Add(list);
         else
         {
             var split = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
             split.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             split.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-            var list = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
-            list.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            list.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            list.Controls.Add(_contactRows, 0, 0);
-            list.Controls.Add(contactActions, 0, 1);
             _contactMap.Dock = DockStyle.Fill;
             split.Controls.Add(list, 0, 0);
             split.Controls.Add(_contactMap, 1, 0);
@@ -1504,8 +1515,18 @@ internal sealed partial class HfJs8View : UserControl
     private void RefreshContactRows()
     {
         var stations = Js8HeardStations();
-        _contactRows.SetItems(stations.Select(station => new ContactRow(station,
+        string query = _contactSearch.Text.Trim();
+        string? selected = _contactRows.SelectedItem?.Station.Callsign;
+        var matches = stations.Where(station => query.Length == 0 ||
+            station.Callsign.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+            station.Grid.Contains(query, StringComparison.OrdinalIgnoreCase)).ToArray();
+        _contactRows.SetItems(matches.Select(station => new ContactRow(station,
             _snr.TryGetValue(station.Callsign, out int snr) ? snr : null)).ToArray());
+        if (selected is not null && !matches.Any(station => station.Callsign == selected))
+        {
+            _contactRows.CurrentCell = null;
+            _contactMap?.FocusContact(null);
+        }
         _contactMap?.SetContacts(stations);
     }
 

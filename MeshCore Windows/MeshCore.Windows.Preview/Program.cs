@@ -1117,7 +1117,8 @@ internal sealed class PreviewWindow : Form
             }
             var map = _server is not null && _web.CoreWebView2 is { } core
                 ? new HfContactsMap(new Uri(_server.HfContactsMapUrl), core.Environment) : null;
-            _hfLinkView = new HfJs8View(directory, _experimentalRadio && !_smokeTest, ReturnToRadioAsync, NotifyHfLinkMessage, map, UpdateHfUnread);
+            _hfLinkView = new HfJs8View(directory, _experimentalRadio && !_smokeTest, ReturnToRadioAsync, NotifyHfLinkMessage, map, UpdateHfUnread,
+                showLab: Environment.GetCommandLineArgs().Contains("--hf-lab"));
             _content.Controls.Add(_hfLinkView);
         }
         return _hfLinkView;
@@ -1230,19 +1231,17 @@ internal sealed class PreviewWindow : Form
             waterfallArea.GetColumnWidths() is not [int waterfallWidth, int detailsWidth] ||
             waterfallWidth <= 0 || Math.Abs(waterfallWidth - detailsWidth) > 1)
             return false;
-        bool nativeDecoder = Js8PhyLab.Executable() is not null;
-        if (Js8PhyLab.CleanExecutable() is not null)
+        if (Js8PhyLab.Executable() is not null && Js8PhyLab.CleanExecutable() is not null)
         {
-            if (view.Controls.Find("hfLabEngine", true).SingleOrDefault() is not ComboBox engine ||
+            using var labView = new HfJs8View(dataDirectory, false, () => Task.CompletedTask, _ => { }, showLab: true);
+            if (labView.Controls.Find("hfLabEngine", true).SingleOrDefault() is not ComboBox engine ||
                 engine.Items.Count != 2 || engine.Items[1] as string != "gfsk8-modem-clean" ||
-                view.Controls.Find("hfLabTransmit", true).SingleOrDefault() is not Button labTx) return false;
+                labView.Controls.Find("hfLabTransmit", true).SingleOrDefault() is not Button labTx) return false;
             engine.SelectedIndex = 1;
             if (labTx.Enabled) return false;
         }
-        string[] expectedTabs = nativeDecoder
-            ? ["Chat", "Contacts", "HF Lab", "Inbox", "Stats"]
-            : ["Chat", "Contacts", "Inbox", "Stats"];
-        if (nativeDecoder != (view.Controls.Find("hfLinkNativeReceiver", true).SingleOrDefault() is Js8PhyLab) ||
+        string[] expectedTabs = ["Chat", "Contacts", "Inbox", "Stats"];
+        if (view.Controls.Find("hfLinkNativeReceiver", true).Length != 0 ||
             view.Controls.Find("hfLinkRepeatBroadcast", true).SingleOrDefault() is not Button repeatBroadcast ||
             repeatBroadcast.Enabled ||
             view.Controls.Find("hfLinkJs8Settings", true).SingleOrDefault() is not Button ||
@@ -1593,6 +1592,7 @@ internal sealed class PreviewWindow : Form
     {
         if (view.Controls.Find("hfLinkContacts", true).SingleOrDefault() is not DataGridView list || !list.VirtualMode ||
             view.Controls.Find("hfLinkShowAllContacts", true).SingleOrDefault() is not Button showAll ||
+            view.Controls.Find("hfLinkContactSearch", true).SingleOrDefault() is not TextBox contactSearch ||
             view.Controls.Find("hfLinkContactsMap", true).SingleOrDefault() is not WebView2 map)
             return false;
 
@@ -1610,6 +1610,15 @@ internal sealed class PreviewWindow : Form
         const string all = "document.querySelectorAll('.hf-contact-marker').length===3 && document.getElementById('position')?.textContent.includes('1 without a locator')";
         if (!await WaitForAsync(all) || list.Rows.Count != 4 ||
             !await WaitForAsync("document.getElementById('status')?.textContent.includes('Offline world map') && !!document.querySelector('.leaflet-hfWorld-pane canvas')")) return false;
+
+        contactSearch.Text = "  vk2  ";
+        if (list.Rows.Count != 1 || list.Rows[0].Cells[0].Value as string != "VK2ABC") return false;
+        contactSearch.Text = "io86";
+        if (list.Rows.Count != 1 || list.Rows[0].Cells[0].Value as string != "G1XYZ") return false;
+        contactSearch.Text = "no match";
+        if (list.Rows.Count != 0) return false;
+        contactSearch.Clear();
+        if (list.Rows.Count != 4 || !await WaitForAsync(all)) return false;
 
         var target = list.Rows.Cast<DataGridViewRow>().Single(row => (string?)row.Cells[0].Value == "G1XYZ");
         var australian = list.Rows.Cast<DataGridViewRow>().Single(row => (string?)row.Cells[0].Value == "VK2ABC");
