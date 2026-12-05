@@ -1,6 +1,7 @@
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
+using MeshCore.Windows.Core;
 using NAudio.CoreAudioApi;
 using NAudio.Wave;
 
@@ -35,7 +36,7 @@ internal sealed class HfWaterfallView : Control
         _timer.Tick += (_, _) => DrawNextFrame();
     }
 
-    public void Start(bool simulation, Func<string> getEndpoint)
+    public void Start(bool simulation, Func<string> getEndpoint, HfReceiveChannel selection = HfReceiveChannel.Mix)
     {
         Stop();
         _newestRow = _demoCount = 0;
@@ -62,17 +63,19 @@ internal sealed class HfWaterfallView : Control
                 ShareMode = AudioClientShareMode.Shared
             };
             var format = _capture.WaveFormat;
+            if (format is WaveFormatExtensible extensible) format = extensible.ToStandardWaveFormat();
             if (format.Channels < 1 || format.SampleRate < 8000 ||
                 format.Encoding is not (WaveFormatEncoding.Pcm or WaveFormatEncoding.IeeeFloat) ||
                 format.BitsPerSample is not (8 or 16 or 24 or 32) ||
                 (format.Encoding == WaveFormatEncoding.IeeeFloat && format.BitsPerSample != 32))
                 throw new InvalidOperationException("The selected input uses an unsupported audio format.");
+            HfWaterfallSpectrum.CheckChannel(format, selection);
             var spectrum = new HfWaterfallSpectrum(format.SampleRate);
             _spectrum = spectrum;
-            _capture.DataAvailable += (_, audio) => spectrum.AddAudio(audio.Buffer.AsSpan(0, audio.BytesRecorded), format);
+            _capture.DataAvailable += (_, audio) => spectrum.AddAudio(audio.Buffer.AsSpan(0, audio.BytesRecorded), format, selection);
             _capture.RecordingStopped += CaptureStopped;
             _capture.StartRecording();
-            ShowStatus(_device.FriendlyName);
+            ShowStatus(selection == HfReceiveChannel.Mix ? _device.FriendlyName : $"{_device.FriendlyName} · {selection} channel");
             _timer.Start();
         }
         catch (Exception error) when (error is COMException or IOException or ArgumentException or InvalidOperationException or UnauthorizedAccessException)

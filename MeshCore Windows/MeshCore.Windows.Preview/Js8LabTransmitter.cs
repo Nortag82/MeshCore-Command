@@ -11,6 +11,7 @@ internal sealed class Js8PttLease(Action<bool> setLine, Action closePort)
     private readonly object _gate = new();
     private bool _asserted;
     private bool _released;
+    internal IcomPttReleaseException? UnconfirmedReceive { get; private set; }
 
     internal void Assert(CancellationToken stop)
     {
@@ -30,6 +31,7 @@ internal sealed class Js8PttLease(Action<bool> setLine, Action closePort)
             _released = true;
             if (!_asserted) return;
             try { setLine(false); }
+            catch (IcomPttReleaseException error) { UnconfirmedReceive = error; }
             catch (Exception error) when (error is IOException or InvalidOperationException or UnauthorizedAccessException)
             {
                 closePort();
@@ -51,12 +53,13 @@ internal static class Js8LabTransmitter
         }.ToWaveProvider16();
     }
 
-    internal static bool SupportsPtt(Js8StationSettings? station) => station?.Ptt is "VOX" or "RTS" or "DTR";
+    internal static bool SupportsPtt(Js8StationSettings? station) => station?.Ptt is "VOX" or "RTS" or "DTR" ||
+        station is { Ptt: "CAT", CatRadio: Js8CatRadio.IcomIc7610 };
 
     internal static async Task PlayAsync(Js8StationSettings station, string wav, int mode, int frames,
         Action<string> report, CancellationToken stop)
     {
-        if (!SupportsPtt(station)) throw new InvalidOperationException("HF Lab TX supports VOX, RTS and DTR PTT.");
+        if (!SupportsPtt(station)) throw new InvalidOperationException("Choose VOX, RTS, DTR or Icom IC-7610 CAT PTT in HFLink Settings.");
         int periodSeconds = new Js8ReceiveSlots(mode).PeriodSeconds;
         using var wave = new WaveFileReader(wav);
         if (frames is < 1 or > 8 || wave.WaveFormat is not { Encoding: WaveFormatEncoding.Pcm, BitsPerSample: 16, Channels: 1, SampleRate: 12_000 } ||
@@ -74,10 +77,12 @@ internal static class Js8LabTransmitter
             if (args.Exception is { } error) finished.TrySetException(error);
             else finished.TrySetResult();
         };
-        using var port = station.Ptt == "VOX" ? null : new SerialPort(station.SerialPort)
+        using var icom = station.CatRadio == Js8CatRadio.IcomIc7610 ? new IcomIc7610(station) : null;
+        if (icom is not null) await Task.Run(() => icom.CheckTransmitDial(station.DialHz), stop);
+        using var port = station.Ptt is "RTS" or "DTR" ? new SerialPort(station.SerialPort)
         {
             Handshake = Handshake.None, RtsEnable = false, DtrEnable = false
-        };
+        } : null;
         port?.Open();
         TimeSpan lead = TimeSpan.FromSeconds((double)station.TxDelay);
         long eligible = DateTimeOffset.UtcNow.Add(lead).AddMilliseconds(250).ToUnixTimeMilliseconds();
@@ -87,7 +92,8 @@ internal static class Js8LabTransmitter
         await WaitUntilAsync(start - lead, stop);
         using var cutoff = CancellationTokenSource.CreateLinkedTokenSource(stop);
         cutoff.CancelAfter(lead + wave.TotalTime + TimeSpan.FromSeconds(1));
-        var ptt = new Js8PttLease(asserted => SetPtt(port, station.Ptt, asserted), () => port?.Close());
+        var ptt = new Js8PttLease(station.Ptt == "CAT" ? icom!.SetPtt : asserted => SetPtt(port, station.Ptt, asserted),
+            () => port?.Close());
         using var release = cutoff.Token.UnsafeRegister(_ =>
         {
             try { ptt.Release(); }
@@ -98,7 +104,7 @@ internal static class Js8LabTransmitter
         }, null);
         try
         {
-            ptt.Assert(cutoff.Token);
+            await Task.Run(() => ptt.Assert(cutoff.Token), cutoff.Token);
             await WaitUntilAsync(start, cutoff.Token);
             cutoff.Token.ThrowIfCancellationRequested();
             if (DateTimeOffset.UtcNow - start > TimeSpan.FromMilliseconds(400))
@@ -113,7 +119,11 @@ internal static class Js8LabTransmitter
         }
         finally
         {
-            try { ptt.Release(); }
+            try
+            {
+                await Task.Run(ptt.Release);
+                if (ptt.UnconfirmedReceive is { } error) throw error;
+            }
             finally { output.Stop(); }
         }
     }

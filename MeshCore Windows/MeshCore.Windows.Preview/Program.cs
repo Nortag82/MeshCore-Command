@@ -1285,7 +1285,7 @@ internal sealed class PreviewWindow : Form
                 readerBody.Text != longMessage || reader.CancelButton is null)
                 return false;
         }
-        if (!CheckLabPttLease() || !CheckNativeTransmitAudio() || !HfJs8View.ValidNativeChecksum("HELLO 80 M TEST", "OU-") ||
+        if (!CheckLabPttLease() || !CheckIcomCiV() || !CheckReceiveChannels() || !CheckNativeTransmitAudio() || !HfJs8View.ValidNativeChecksum("HELLO 80 M TEST", "OU-") ||
             HfJs8View.ValidNativeChecksum("HELLO 80 M TES", "OU-")) return false;
         if (view.Controls.Find("hfLinkWaterfallPlot", true).SingleOrDefault()?.Parent is not TableLayoutPanel waterfallArea ||
             waterfallArea.GetColumnWidths() is not [int waterfallWidth, int detailsWidth] ||
@@ -1452,6 +1452,41 @@ internal sealed class PreviewWindow : Form
                 return false;
         }
         return true;
+    }
+
+    private static bool CheckReceiveChannels()
+    {
+        var stereo = new NAudio.Wave.WaveFormat(48_000, 16, 2);
+        byte[] frame = [0x00, 0x40, 0x00, 0xE0]; // Left +0.5, right -0.25
+        if (HfWaterfallSpectrum.ReadMonoFrame(frame, stereo, HfReceiveChannel.Left) != 0.5f ||
+            HfWaterfallSpectrum.ReadMonoFrame(frame, stereo, HfReceiveChannel.Right) != -0.25f ||
+            HfWaterfallSpectrum.ReadMonoFrame(frame, stereo, HfReceiveChannel.Mix) != 0.125f) return false;
+        var mono = new NAudio.Wave.WaveFormat(48_000, 16, 1);
+        HfWaterfallSpectrum.CheckChannel(mono, HfReceiveChannel.Mix);
+        HfWaterfallSpectrum.CheckChannel(mono, HfReceiveChannel.Left);
+        try { HfWaterfallSpectrum.CheckChannel(mono, HfReceiveChannel.Right); }
+        catch (InvalidOperationException) { return true; }
+        return false;
+    }
+
+    private static bool CheckIcomCiV()
+    {
+        byte[] frequency = IcomIc7610.EncodeFrequency(14_078_000);
+        if (!frequency.SequenceEqual(new byte[] { 0x00, 0x80, 0x07, 0x14, 0x00 })) return false;
+
+        var incoming = new Queue<byte>([
+            0xFE, 0xFE, 0x98, 0xE0, 0x03, 0xFD, // USB echo
+            0xFE, 0xFE, 0xE0, 0x94, 0xFA, 0xFD, // Another radio's reply
+            0xFE, 0xFE, 0x00, 0x98, 0x00, .. frequency, 0xFD, // Transceive broadcast
+            0xFE, 0xFE, 0xE0, 0x98, 0x03, .. frequency, 0xFD,
+            0xFE, 0xFE, 0xE0, 0x98, 0xFB, 0xFD,
+            0xFE, 0xFE, 0xE0, 0x98, 0xFA, 0xFD
+        ]);
+        if (!IcomIc7610.ReadResponse(incoming.Dequeue, 0x98, [0x03], 5).SequenceEqual(frequency)) return false;
+        if (IcomIc7610.ReadResponse(incoming.Dequeue, 0x98, [0xFB], 0).Length != 0) return false;
+        try { IcomIc7610.ReadResponse(incoming.Dequeue, 0x98, [0xFB], 0); }
+        catch (IOException) { return incoming.Count == 0; }
+        return false;
     }
 
     private static bool CheckLabPttLease()

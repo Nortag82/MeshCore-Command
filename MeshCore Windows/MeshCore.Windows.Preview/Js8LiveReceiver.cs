@@ -12,7 +12,8 @@ internal sealed record Js8LiveResult(DateTimeOffset Start, Js8PhyFrame[] Frames)
 internal static class Js8LiveReceiver
 {
     internal static async Task RunAsync(string executable, string endpoint, int mode, int offset,
-        IProgress<string> status, IProgress<double> level, IProgress<Js8LiveResult> decoded, CancellationToken stop, bool useClean = false)
+        IProgress<string> status, IProgress<double> level, IProgress<Js8LiveResult> decoded, CancellationToken stop, bool useClean = false,
+        HfReceiveChannel selection = HfReceiveChannel.Mix)
     {
         using var devices = new MMDeviceEnumerator();
         using var device = devices.GetDevice(endpoint);
@@ -26,6 +27,7 @@ internal static class Js8LiveReceiver
             format.BitsPerSample is not (8 or 16 or 24 or 32) ||
             format.Encoding == WaveFormatEncoding.IeeeFloat && format.BitsPerSample != 32)
             throw new InvalidOperationException("The selected input uses an unsupported audio format.");
+        HfWaterfallSpectrum.CheckChannel(format, selection);
         var resampler = new WdlResampler();
         resampler.SetMode(true, 2, false);
         resampler.SetFilterParms();
@@ -50,7 +52,7 @@ internal static class Js8LiveReceiver
             int inputCount = resampler.ResamplePrepare(frames, 1, out var input, out int inputOffset);
             for (int index = 0; index < inputCount; index++)
             {
-                float sample = HfWaterfallSpectrum.ReadMonoFrame(audio.Buffer.AsSpan(index * format.BlockAlign), format);
+                float sample = HfWaterfallSpectrum.ReadMonoFrame(audio.Buffer.AsSpan(index * format.BlockAlign), format, selection);
                 input[inputOffset + index] = sample;
                 windowPeak = Math.Max(windowPeak, Math.Abs(sample));
             }

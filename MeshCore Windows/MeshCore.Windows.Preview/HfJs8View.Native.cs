@@ -9,6 +9,7 @@ namespace MeshCore.Windows.Preview;
 internal sealed partial class HfJs8View
 {
     private CancellationTokenSource? _nativeRxStop, _nativeTxStop;
+    private bool _icomRxUnconfirmed;
     private Task? _nativeRx, _nativeTx;
     private readonly List<NativeMessage> _nativeMessages = [];
     private readonly Queue<NativeAcknowledgement> _nativeAcknowledgements = new();
@@ -59,7 +60,7 @@ internal sealed partial class HfJs8View
         {
             if (stop.IsCancellationRequested || IsDisposed) return;
             _callsign = station.Callsign;
-            if (_nativeTx is null && _lab?.IsTransmitting != true)
+            if (!_txHalted && _nativeTx is null && _lab?.IsTransmitting != true)
             {
                 _activity.Text = "RX";
                 SetStatus(message);
@@ -79,14 +80,25 @@ internal sealed partial class HfJs8View
         });
         try
         {
+            if (station.CatRadio == Js8CatRadio.IcomIc7610)
+            {
+                SetStatus("Setting the IC-7610 dial and USB-D1 mode…");
+                await Task.Run(() =>
+                {
+                    using var radio = new IcomIc7610(station);
+                    radio.Tune(station.DialHz);
+                }, stop);
+                stop.ThrowIfCancellationRequested();
+                _icomRxUnconfirmed = false;
+            }
             await Task.Run(() => Js8LiveReceiver.RunAsync(executable, station.Input, station.Speed, station.Offset,
-                status, level, decoded, stop, useClean: true), stop);
+                status, level, decoded, stop, useClean: true, selection: station.ReceiveChannel), stop);
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
         catch (Exception error) when (error is IOException or InvalidDataException or InvalidOperationException or ArgumentException or
-            UnauthorizedAccessException or Win32Exception or System.Runtime.InteropServices.COMException or JsonException)
+            UnauthorizedAccessException or TimeoutException or Win32Exception or System.Runtime.InteropServices.COMException or JsonException)
         {
-            SetStatus($"gfsk8 receive stopped. {error.Message}");
+            SetStatus($"HFLink receive stopped. {error.Message}");
         }
         finally
         {
@@ -173,11 +185,24 @@ internal sealed partial class HfJs8View
             _activity.Text = "TX active";
             await Js8LabTransmitter.PlayAsync(station, wav, station.Speed, frames, SetStatus, stop);
         }
+        catch (IcomPttReleaseException error)
+        {
+            HaltAfterUnconfirmedIcomReceive(error);
+            throw;
+        }
         finally
         {
             File.Delete(wav);
             directory.Delete();
         }
+    }
+
+    private void HaltAfterUnconfirmedIcomReceive(IcomPttReleaseException error)
+    {
+        _icomRxUnconfirmed = _txHalted = true;
+        StopSchedules();
+        ClearNativeAcknowledgements();
+        SetStatus(error.Message);
     }
 
     internal void ReceiveNative(Js8LiveResult batch, int mode)

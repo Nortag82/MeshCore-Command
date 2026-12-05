@@ -168,14 +168,20 @@ internal sealed partial class HfJs8View : UserControl
             _managedPttWatchdog.Stop();
             await StopTransmissionAsync(watchdog: true);
         };
-        _resumeModem = Button("Resume modem", () =>
+        _resumeModem = Button("Resume modem", async () =>
         {
-            if (_haltInProgress || !_txHalted) return Task.CompletedTask;
+            if (_haltInProgress || !_txHalted) return;
+            if (_icomRxUnconfirmed && _nativeRx is { IsCompleted: false })
+            {
+                _haltInProgress = true;
+                SetActions();
+                try { await StopNativeModemAsync(); }
+                finally { _haltInProgress = false; }
+            }
             _txHalted = false;
             _activity.Text = "";
             SetActions();
             StartNativeModem();
-            return Task.CompletedTask;
         });
         _resumeModem.Name = "hfLinkResumeModem";
         _band.Items.AddRange(HfJs8SettingsDialog.BandPresets.ToArray());
@@ -552,7 +558,7 @@ internal sealed partial class HfJs8View : UserControl
         if (_connectAllowed && _settings.Station is { } station)
         {
             if (_waterfallStarted) return;
-            _waterfall.Start(simulation: false, () => station.Input);
+            _waterfall.Start(simulation: false, () => station.Input, station.ReceiveChannel);
             _waterfallStarted = true;
         }
         else _waterfall.ShowStatus("Choose the radio's receive audio input in HFLink Settings.");
@@ -1167,6 +1173,11 @@ internal sealed partial class HfJs8View : UserControl
             _activity.Text = "HF Lab TX";
             await Js8LabTransmitter.PlayAsync(station, wav, mode, frames, report, stop);
         }
+        catch (IcomPttReleaseException error)
+        {
+            HaltAfterUnconfirmedIcomReceive(error);
+            throw;
+        }
         finally
         {
             _sending = false;
@@ -1203,7 +1214,7 @@ internal sealed partial class HfJs8View : UserControl
             }
             await StopManagedModemAsync(emergency: true);
             _activity.Text = "Stopped";
-            SetStatus(watchdog
+            SetStatus(_icomRxUnconfirmed ? "The IC-7610 did not confirm RX. Stop transmission at the radio before resuming HFLink." : watchdog
                 ? "PTT timeout. The modem was closed. Verify the radio is back in RX before resuming."
                 : "Modem stopped. Verify the radio is back in RX before resuming.");
         }
@@ -1235,7 +1246,7 @@ internal sealed partial class HfJs8View : UserControl
 
     private async Task SetDialAsync(int hz)
     {
-        if (_settings.Station is not { } station || station.DialHz == hz || _sending ||
+        if (_settings.Station is not { } station || station.DialHz == hz || _sending || _haltInProgress ||
             _nativeTx is not null || _activity.Text == "TX active" || _lab?.IsTransmitting == true) return;
 
         bool cqWasEnabled = ReplyToCq;
@@ -1248,6 +1259,17 @@ internal sealed partial class HfJs8View : UserControl
         _settings = changed;
         _receiveStatistics.Reset(station.Speed);
         _lab?.SetDial(hz);
+        if (station.CatRadio == Js8CatRadio.IcomIc7610 && _client is null)
+        {
+            _sending = true;
+            SetActions();
+            try { await StopNativeModemAsync(); }
+            finally { _sending = false; }
+            if (!_txHalted) StartNativeModem();
+            else SetStatus("Band saved. Resume the modem to tune the IC-7610.");
+            SetActions();
+            return;
+        }
         SetActions();
         if (_client is { } client && _lifetime is { } lifetime && _callsign.Length > 0)
             await client.RequestAsync("RIG.SET_FREQ", "", lifetime.Token, dialHz: hz);

@@ -259,7 +259,8 @@ internal sealed class Js8PhyLab : UserControl
         });
         bool clean = UseClean;
         string executable = clean ? _clean! : _executable;
-        return Task.Run(() => Js8LiveReceiver.RunAsync(executable, input.Id, mode, offset, status, level, results, stop, clean));
+        var channel = _station is { } station && input.Id == station.Input ? station.ReceiveChannel : HfReceiveChannel.Mix;
+        return Task.Run(() => Js8LiveReceiver.RunAsync(executable, input.Id, mode, offset, status, level, results, stop, clean, channel));
     }
 
     private async Task DecodeAsync(string path, CancellationToken stop)

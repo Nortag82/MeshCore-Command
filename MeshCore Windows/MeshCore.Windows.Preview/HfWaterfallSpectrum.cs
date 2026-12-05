@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using MeshCore.Windows.Core;
 using NAudio.Dsp;
 using NAudio.Wave;
 
@@ -21,18 +22,26 @@ internal sealed class HfWaterfallSpectrum(int sampleRate)
     public double BinHz => (double)sampleRate / Size;
     public float[]? TakeFrame() => Interlocked.Exchange(ref _latest, null);
 
-    public void AddAudio(ReadOnlySpan<byte> buffer, WaveFormat format)
+    public void AddAudio(ReadOnlySpan<byte> buffer, WaveFormat format, HfReceiveChannel selection)
     {
         for (int offset = 0; offset + format.BlockAlign <= buffer.Length; offset += format.BlockAlign)
-            Add(ReadMonoFrame(buffer[offset..], format));
+            Add(ReadMonoFrame(buffer[offset..], format, selection));
     }
 
-    internal static float ReadMonoFrame(ReadOnlySpan<byte> frame, WaveFormat format)
+    internal static void CheckChannel(WaveFormat format, HfReceiveChannel selection)
+    {
+        if (selection == HfReceiveChannel.Right && format.Channels < 2)
+            throw new InvalidOperationException("The right channel needs a stereo input. In Windows sound settings, choose a 2-channel format or select Mix or Left in HFLink.");
+    }
+
+    internal static float ReadMonoFrame(ReadOnlySpan<byte> frame, WaveFormat format, HfReceiveChannel selection)
     {
         int bytesPerChannel = format.BitsPerSample / 8;
         bool floatingPoint = format.Encoding == WaveFormatEncoding.IeeeFloat;
+        int first = selection == HfReceiveChannel.Right ? 1 : 0;
+        int count = selection == HfReceiveChannel.Mix ? format.Channels : 1;
         float sum = 0;
-        for (int channel = 0; channel < format.Channels; channel++)
+        for (int channel = first; channel < first + count; channel++)
         {
             var bytes = frame[(channel * bytesPerChannel)..];
             float sample = format.BitsPerSample switch
@@ -45,7 +54,7 @@ internal sealed class HfWaterfallSpectrum(int sampleRate)
             };
             if (float.IsFinite(sample)) sum += Math.Clamp(sample, -1, 1);
         }
-        return sum / format.Channels;
+        return sum / count;
     }
 
     public void Add(float sample)

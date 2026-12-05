@@ -47,8 +47,13 @@ internal sealed class HfJs8SettingsDialog : Form
         var call = new TextBox { Text = station?.Callsign ?? "", MaxLength = 15 };
         var grid = new TextBox { Text = station?.Grid ?? "", MaxLength = 6 };
         var input = AudioDevices(DataFlow.Capture, station?.Input);
+        var receiveChannel = Choices(["Mix to mono", "Left", "Right"]);
+        receiveChannel.SelectedIndex = (int)(station?.ReceiveChannel ?? HfReceiveChannel.Mix);
         var output = AudioDevices(DataFlow.Render, station?.Output);
         var ptt = Choices(["VOX", "RTS", "DTR", "CAT"]);
+        var rig = Choices(["Manual tuning", "Yaesu FT-450 (legacy)", "Icom IC-7610"]);
+        rig.SelectedIndex = station?.CatRadio == Js8CatRadio.IcomIc7610 ? 2 :
+            string.IsNullOrEmpty(station?.CatPort) ? 0 : 1;
         ptt.SelectedItem = station?.Ptt;
         var serial = new ComboBox { DropDownStyle = ComboBoxStyle.DropDown, Text = station?.SerialPort ?? "" };
         serial.Items.AddRange(SerialPort.GetPortNames().Order().Cast<object>().ToArray());
@@ -56,8 +61,20 @@ internal sealed class HfJs8SettingsDialog : Form
         ptt.SelectedIndexChanged += (_, _) => serial.Enabled = ptt.SelectedItem is "RTS" or "DTR";
         var cat = new ComboBox { DropDownStyle = ComboBoxStyle.DropDown, Text = station?.CatPort ?? "" };
         cat.Items.AddRange(serial.Items.Cast<object>().ToArray());
-        var baud = Choices([4800, 9600, 19200, 38400]);
-        baud.SelectedItem = station?.CatBaud ?? 4800;
+        var baud = Choices([]);
+        var address = new NumericUpDown { Hexadecimal = true, Minimum = 1, Maximum = 0xEF, Value = station?.CiVAddress ?? 0x98 };
+        void UpdateCatControls()
+        {
+            bool icom = rig.SelectedIndex == 2;
+            cat.Enabled = baud.Enabled = rig.SelectedIndex != 0;
+            address.Enabled = icom;
+            int previousBaud = baud.SelectedItem is int rate ? rate : station?.CatBaud ?? 4800;
+            baud.Items.Clear();
+            baud.Items.AddRange(icom ? [4800, 9600, 19200, 38400, 115200] : [4800, 9600, 19200, 38400]);
+            baud.SelectedItem = baud.Items.Contains(previousBaud) ? previousBaud : 19200;
+        }
+        UpdateCatControls();
+        rig.SelectedIndexChanged += (_, _) => UpdateCatControls();
         var dial = DialInput(station?.DialHz ?? 14_078_000);
         dial.Name = "hfLinkSettingsDial";
         var band = Choices(["Custom frequency", .. Bands]);
@@ -92,8 +109,10 @@ internal sealed class HfJs8SettingsDialog : Form
         var heartbeatMinutes = new NumericUpDown { Minimum = 1, Maximum = 360, Value = settings.HeartbeatMinutes };
         foreach (var (caption, control) in new (string, Control)[]
         {
-            ("Station callsign", call), ("Maidenhead locator", grid), ("Radio audio input", input), ("Radio audio output", output),
-            ("PTT method", ptt), ("PTT COM port", serial), ("FT-450 CAT COM port", cat), ("CAT baud rate", baud),
+            ("Station callsign", call), ("Maidenhead locator", grid), ("Radio audio input", input),
+            ("Receive audio channel", receiveChannel), ("Radio audio output", output),
+            ("PTT method", ptt), ("PTT COM port", serial), ("CAT radio", rig), ("CAT COM port", cat),
+            ("CAT baud rate", baud), ("Icom CI-V address (hex)", address),
             ("JS8Call band", band), ("Dial frequency (MHz)", dial), ("PTT delay (seconds)", delay), ("JS8 speed", speed),
             ("Transmit audio offset (Hz)", offset), ("Public group", group), ("Inbox relay callsign", relay), ("Automatic replies", auto),
             ("CQ auto-reply", cq), ("Station info (sent over HF)", info), ("Heartbeat retry", retry),
@@ -107,7 +126,7 @@ internal sealed class HfJs8SettingsDialog : Form
             control.AccessibleName = caption;
             layout.Controls.Add(control, 1, row);
         }
-        var note = new Label { Text = "Set frequency and USB mode on the radio. The gfsk8 modem uses VOX, RTS or DTR for TX.\nStart repeating broadcasts from Chat. Heartbeat controls are on the HFLink toolbar.\nCQ auto-reply must be enabled again after changing bands, stopping the modem or restarting Command.", AutoSize = true, Margin = new Padding(3, 8, 3, 4) };
+        var note = new Label { Text = "With Manual tuning, set the frequency and USB mode on the radio.\nFor the IC-7610, match the CI-V settings and select CAT to key TX over USB.\nStart repeating broadcasts from Chat. Heartbeat controls are on the HFLink toolbar.\nCQ auto-reply must be enabled again after changing bands, stopping the modem or restarting Command.", AutoSize = true, Margin = new Padding(3, 8, 3, 4) };
         layout.Controls.Add(note);
         layout.SetColumnSpan(note, 2);
         var save = new HfLinkTheme.ActionButton { Text = "Save and start modem", AutoSize = true, Primary = true };
@@ -133,7 +152,10 @@ internal sealed class HfJs8SettingsDialog : Form
                     BroadcastSchedule = string.IsNullOrWhiteSpace(repeatText.Text) ? null : new(repeatText.Text, (int)repeatMinutes.Value),
                     Station = new(call.Text, grid.Text, (input.SelectedItem as Device)?.Id ?? "", (output.SelectedItem as Device)?.Id ?? "",
                         ptt.SelectedItem as string ?? "", serial.Text, delay.Value, ((Speed)speed.SelectedItem!).Value, (int)offset.Value, auto.Checked,
-                        (int)(dial.Value * 1_000_000), cat.Text, (int)baud.SelectedItem!, station?.TxAudioAttenuationDb ?? 0, info.Text) }).Validate();
+                        (int)(dial.Value * 1_000_000), rig.SelectedIndex == 0 ? "" : cat.Text, (int)baud.SelectedItem!,
+                        station?.TxAudioAttenuationDb ?? 0, info.Text,
+                        rig.SelectedIndex == 2 ? Js8CatRadio.IcomIc7610 : Js8CatRadio.YaesuFt450, (int)address.Value,
+                        (HfReceiveChannel)receiveChannel.SelectedIndex) }).Validate();
                 ReplyToCq = cq.Checked;
                 DialogResult = DialogResult.OK;
             }

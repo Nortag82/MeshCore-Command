@@ -4,14 +4,28 @@ HFLink uses the bundled gfsk8 modem. Stations running JS8Call can exchange stand
 
 ## Set up HFLink
 
-1. Open **HFLink → Settings** and enter your callsign and Maidenhead locator. Choose the radio's receive and transmit audio devices, then select the PTT method for your interface. The bundled modem supports VOX, RTS and DTR for transmit.
-2. Choose the JS8 speed and a band preset. Tune your radio to the displayed dial frequency in USB.
+1. Open **HFLink → Settings** and enter your callsign and Maidenhead locator. Choose the radio's receive and transmit audio devices, then select the PTT method for your interface. The bundled modem supports VOX, RTS, DTR and Icom IC-7610 CAT PTT.
+2. Choose the JS8 speed and a band preset. With manual tuning, set your radio to the displayed dial frequency in USB.
 3. Choose **Save and start modem**. HFLink listens with the bundled modem and returns to receive after transmitting.
 
 **Back to radio** keeps HFLink listening while you use MeshCore Command.
 
 Right-click **HFLink** in the board toolbar and select **Undock HFLink** to use it in a separate window. Select **Dock HFLink** in that window to bring it back into MeshCore Command.
 
+
+### Icom IC-7610 over USB
+
+1. Connect the radio’s rear **USB 1** port to the PC. In Windows Device Manager, find the COM port for the Icom USB serial port **A**. Use the radio’s USB audio device for both input and output.
+2. On the radio, set **DATA1 MOD** to **USB**. In the radio’s CI-V settings, use the factory address **98h** unless you’ve changed it. Match the radio’s USB CI-V baud rate in HFLink. For **115200**, set **CI-V USB Port** to **Unlink from [REMOTE]**. Keep **Split** off.
+3. In **HFLink → Settings**, select **Icom IC-7610** as the **CAT radio**, enter the COM port, baud rate and hexadecimal address, and select **CAT** as the **PTT method**. Choose a band and select **Save and start modem**.
+
+HFLink sets the dial and USB-D1 (FIL1) when the modem starts and when you change bands. Before sending, it checks that the radio is in receive, Split is off and the dial matches HFLink. CAT PTT commands return the radio to receive after a send or **Stop TX**. If the radio does not confirm RX, HFLink stops further sends and displays a warning. See the [Icom IC-7610 reference guide](https://www.icomjapan.com/support/manual/1745/) and [basic manual](https://www.icomeurope.com/wp-content/uploads/2019/07/IC-7610_ENG_Basic_3.pdf).
+
+### Select a receive audio channel
+
+In **HFLink → Settings → Receive audio channel**, choose **Mix to mono**, **Left** or **Right**. The decoder, waterfall and RX peak meter use the selected audio. HFLink decodes one input channel at a time.
+
+On the IC-7610, turn on **Dualwatch** and choose a **2-channel** recording format for **USB Audio CODEC** in Windows sound settings to use the two receiver feeds. Then choose **Left** for Main or **Right** for Sub. The audio selector does not switch CAT’s active VFO. For two-way messaging or auto-replies, make sure the receiver you selected is on the same dial frequency as HFLink and the radio’s transmit VFO.
 
 ## Inbox and heard stations
 
@@ -103,4 +117,4 @@ For modem testing, launch `MeshCore.Windows.Preview.exe` with `--native-candidat
 
 Choose **gfsk8-modem-clean** in HF Lab to decode a WAV or listen on the selected receive audio input. The **JS8Call v3.0.3** option is available for comparison with the same audio and mode.
 
-To transmit, choose **gfsk8-modem-clean**, select the speed and audio offset, enter a callsign or **@ALLCALL**, and choose **Transmit test…**. The confirmation shows the configured USB dial and audio offset. The lab uses the audio output, TX level and VOX, RTS or DTR setting from HFLink Settings. Set the radio dial manually for this test. HFLink shares the radio between normal messaging and HF Lab. Normal reception continues automatically after the test. **Stop test TX** or the toolbar **Stop TX** cancels the test. HF Lab test transmissions use standard JS8 frames and display local transmission status.
+To transmit, choose **gfsk8-modem-clean**, select the speed and audio offset, enter a callsign or **@ALLCALL**, and choose **Transmit test…**. The confirmation shows the configured USB dial and audio offset. The lab uses the audio output, TX level and PTT setting from HFLink Settings. With an IC-7610 selected, the radio dial must match HFLink. With manual tuning, set the dial on the radio before the test. HFLink shares the radio between normal messaging and HF Lab. Normal reception continues automatically after the test. **Stop test TX** or the toolbar **Stop TX** cancels the test. HF Lab test transmissions use standard JS8 frames and display local transmission status.
