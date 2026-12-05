@@ -18,6 +18,10 @@ internal sealed class HfContactStatsView : UserControl
     private readonly HfWorkedCountryMap _countryMap = new();
     private readonly HfVirtualGrid<CountryTotal> _countryRows = new(country => country.Name,
         ("Contacts", country => country.Contacts), ("Country / territory", country => country.Name)) { Name = "hfStatsCountryTotals" };
+    private readonly Label _filterTitle = new() { Text = "All two-way contacts", AutoSize = true, Anchor = AnchorStyles.Left };
+    private readonly Button _clearCountry = new HfLinkTheme.ActionButton { Text = "Show all contacts", Name = "hfStatsClearCountry", AutoSize = true };
+    private IReadOnlyList<Contact> _allContacts = [];
+    private string? _selectedCountry;
     private readonly Label _empty = new() { Text = "No two-way contacts in saved HFLink activity yet.", AutoSize = true, Dock = DockStyle.Top };
 
     internal HfContactStatsView()
@@ -48,18 +52,39 @@ internal sealed class HfContactStatsView : UserControl
         results.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 62));
         results.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 38));
 
-        var contactList = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 12, 0) };
-        contactList.Controls.Add(_rows);
-        contactList.Controls.Add(_empty);
+        var contactList = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2,
+            Margin = new Padding(0, 0, 12, 0) };
+        contactList.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        contactList.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        var contactHeader = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, Margin = new Padding(0, 0, 0, 6) };
+        contactHeader.Controls.AddRange([_filterTitle, _clearCountry]);
+        _clearCountry.Visible = false;
+        _clearCountry.Click += (_, _) => FilterByCountry(null);
+        contactList.Controls.Add(contactHeader, 0, 0);
+        var contactBody = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
+        contactBody.Controls.Add(_rows);
+        contactBody.Controls.Add(_empty);
+        contactList.Controls.Add(contactBody, 0, 1);
         results.Controls.Add(contactList, 0, 0);
 
         var countries = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1, Margin = Padding.Empty };
         countries.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         countries.RowStyles.Add(new RowStyle(SizeType.Percent, 60));
         countries.RowStyles.Add(new RowStyle(SizeType.Percent, 40));
-        countries.Controls.Add(new Label { Text = "Countries worked", AutoSize = true, Margin = new Padding(0, 0, 0, 6) }, 0, 0);
+        countries.Controls.Add(new Label { Text = "Select a country on the map or list", AutoSize = true, Margin = new Padding(0, 0, 0, 6) }, 0, 0);
         countries.Controls.Add(_countryMap, 0, 1);
         _countryRows.Columns[0].Width = 78;
+        _countryMap.CountrySelected += FilterByCountry;
+        _countryRows.CellClick += (_, args) =>
+        {
+            if (_countryRows.ItemAt(args.RowIndex) is { } country) FilterByCountry(country.Name);
+        };
+        _countryRows.KeyDown += (_, args) =>
+        {
+            if (args.KeyCode != Keys.Enter || _countryRows.SelectedItem is not { } country) return;
+            FilterByCountry(country.Name);
+            args.Handled = args.SuppressKeyPress = true;
+        };
         countries.Controls.Add(_countryRows, 0, 2);
         results.Controls.Add(countries, 1, 0);
         layout.Controls.Add(results, 0, 1);
@@ -113,9 +138,23 @@ internal sealed class HfContactStatsView : UserControl
         _confirmed.Text = contacts.Sum(contact => contact.Confirmed).ToString();
         _heartbeatReplies.Text = contacts.Sum(contact => contact.HeartbeatReplies).ToString();
         _heard.Text = heard.Count.ToString();
-        _rows.SetItems(contacts.OrderByDescending(contact => contact.Last).ThenBy(contact => contact.Callsign).ToArray());
-        _empty.Visible = contacts.Count == 0;
-        _rows.Visible = contacts.Count > 0;
+        _allContacts = contacts.OrderByDescending(contact => contact.Last).ThenBy(contact => contact.Callsign).ToArray();
+        FilterByCountry(worked.Any(country => country.Name == _selectedCountry) ? _selectedCountry : null);
+    }
+
+    private void FilterByCountry(string? country)
+    {
+        _selectedCountry = country;
+        _countryMap.SetSelection(country);
+        if (country is not null) _countryRows.SelectItem(country);
+        else _countryRows.ClearSelection();
+
+        var shown = country is null ? _allContacts : _allContacts.Where(contact => contact.Country == country).ToArray();
+        _rows.SetItems(shown);
+        _empty.Visible = shown.Count == 0;
+        _rows.Visible = shown.Count > 0;
+        _filterTitle.Text = country is null ? "All two-way contacts" : $"{country} ({shown.Count})";
+        _clearCountry.Visible = country is not null;
     }
 
     private static Label Metric(string name) => new() { Name = name, Text = "0", AutoSize = true, Font = new Font("Segoe UI", 17, FontStyle.Bold) };

@@ -53,13 +53,15 @@ Open **Stats** next to **Inbox**. A station counts as a two-way contact if any o
 - Your saved Inbox contains a received message and a sent or submitted message for that station.
 - It sent a JS8 heartbeat signal report addressed to your callsign. These appear in **HB**, separately from direct-message **ACKs**.
 
-The map and tally on the right highlight the countries and territories represented by your two-way contacts. HFLink estimates the location using the latest reported Maidenhead grid. For offshore centres, it uses a country when the sampled land points agree. Stations without a usable location appear as **Unknown** in the contact list.
+Select a highlighted country on the map or in the tally to filter the contacts list. Use **Show all contacts** to clear the filter. HFLink estimates the location using the latest reported Maidenhead grid. For offshore centres, it uses a country when the sampled land points agree. Stations without a usable location appear as **Unknown** in the contact list.
 
 ### Confirmed messages between Command contacts
 
 Both stations must mark each other as a **Command contact** and match band and JS8 speed. On the receiving station, enable **Allow HFLink to acknowledge incoming messages**. Select the station in Inbox or Contacts, then click **Check Command link…**. Once that station answers, **Send confirmed…** is available for 20 minutes on that band and speed. Confirmed messages support up to 32 characters.
 
 The receiver sends a receipt carrying the message ID after it saves the full text. An exact receipt changes only its matching Outbox entry to **Sent and Received**. **Resend** reuses the ID so the receiver can send the receipt again without another Inbox entry. Recheck the link after restarting HFLink if you need to resend. Automatic retransmission and retries of individual fragments are outside this first version.
+
+To try Fast, both stations can enable **Command auto speed** in **Settings** and select **Normal** as their base JS8 speed. HFLink listens for Command traffic in Fast alongside Normal. After a successful Normal link check, it can send one Fast probe. A confirmed response enables **Send confirmed (Fast)…** for 20 minutes on that band. If Fast gets no response, HFLink offers Normal after the probe times out. **Resend** uses the configured base speed and the original message ID. Standard JS8 traffic stays at the configured speed.
 
 ## Calling CQ
 

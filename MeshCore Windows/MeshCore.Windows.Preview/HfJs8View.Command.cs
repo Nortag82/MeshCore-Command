@@ -1,17 +1,37 @@
+using System.ComponentModel;
+using System.Text.Json;
 using MeshCore.Windows.Core;
 
 namespace MeshCore.Windows.Preview;
 
 internal sealed partial class HfJs8View
 {
+    private const int NormalCommandSpeed = 0, FastCommandSpeed = 1;
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    internal bool FastCommandListening { get; set; }
+
     private readonly record struct CommandLink(string Peer, int Dial, int Speed);
     private readonly record struct CommandProbe(string Id, DateTimeOffset Expires);
     private readonly Dictionary<CommandLink, CommandProbe> _commandProbes = [];
     private readonly Dictionary<CommandLink, DateTimeOffset> _commandPeers = [], _commandInboundPeers = [];
     private readonly Button _checkCommandLink, _sendConfirmed;
 
+    private bool CanReceiveCommandSpeed(Js8StationSettings station, int speed) =>
+        speed == station.Speed || speed == FastCommandSpeed && station.Speed == NormalCommandSpeed &&
+        station.AutoCommandSpeed && FastCommandListening;
+
+    private bool CommandPeerReady(CommandLink link) =>
+        _commandPeers.TryGetValue(link, out var deadline) && deadline > DateTimeOffset.UtcNow;
+
     private bool CommandLinkReady(string call) => _settings.Station is { } station && _commandContacts.Contains(call) &&
-        _commandPeers.TryGetValue(new(call, station.DialHz, station.Speed), out var deadline) && deadline > DateTimeOffset.UtcNow;
+        CommandPeerReady(new(call, station.DialHz, station.Speed)) &&
+        !(station.Speed == NormalCommandSpeed && FastCommandListening &&
+          _commandProbes.TryGetValue(new(call, station.DialHz, FastCommandSpeed), out var probe) &&
+          probe.Expires > DateTimeOffset.UtcNow);
+
+    private int CommandTransmitSpeed(Js8StationSettings station, string peer) =>
+        station.Speed == NormalCommandSpeed && CanReceiveCommandSpeed(station, FastCommandSpeed) &&
+        CommandPeerReady(new(peer, station.DialHz, FastCommandSpeed)) ? FastCommandSpeed : station.Speed;
 
     private async Task CheckCommandLinkAsync()
     {
@@ -27,7 +47,9 @@ internal sealed partial class HfJs8View
         }
         var probe = new CommandProbe(HfCommandDelivery.NewId(), now.AddMinutes(6));
         string command = HfCommandDelivery.Compose(peer, "CHECK", probe.Id);
-        if (!ConfirmTransmission(command) || !CanSendNative || _settings.Station != current) return;
+        if (!ConfirmTransmission(command, note: current.AutoCommandSpeed && current.Speed == NormalCommandSpeed
+            ? "HFLink may also transmit one Fast probe after the Normal link is verified." : null) ||
+            !CanSendNative || _settings.Station != current) return;
         var (station, executable) = PrepareNativeTransmit();
         _commandProbes[link] = probe;
         try
@@ -42,11 +64,14 @@ internal sealed partial class HfJs8View
         }
     }
 
-    private bool HandleCommandDelivery(Js8Received received, int dial, int offset)
+    internal bool HandleCommandDelivery(Js8Received received, int dial, int offset, int? receivedSpeed = null)
     {
         if (received.To != _callsign || received.From == _callsign ||
             _settings.Station is not { } station || HfCommandDelivery.Parse(received) is not { } packet)
             return false;
+
+        int speed = receivedSpeed ?? station.Speed;
+        if (!CanReceiveCommandSpeed(station, speed)) return true;
 
         if (packet.Kind == "RECEIVED")
         {
@@ -59,30 +84,76 @@ internal sealed partial class HfJs8View
             return _commandContacts.Contains(received.From);
         }
         if (!_commandContacts.Contains(received.From)) return false;
-        var link = new CommandLink(received.From, dial, station.Speed);
+        var link = new CommandLink(received.From, dial, speed);
+        var normalLink = new CommandLink(received.From, dial, NormalCommandSpeed);
+        bool secondaryFast = speed != station.Speed;
         var now = DateTimeOffset.UtcNow;
         switch (packet.Kind)
         {
-            case "CHECK" when station.AutoReply && !_txHalted:
-                if (QueueNativeReply(HfCommandDelivery.Compose(received.From, "READY", packet.Id), station, offset))
+            case "CHECK" when station.AutoReply && !_txHalted &&
+                (!secondaryFast || _commandInboundPeers.TryGetValue(normalLink, out var normalExpires) && normalExpires > now):
+                if (QueueNativeReply(HfCommandDelivery.Compose(received.From, "READY", packet.Id), station with { Speed = speed }, offset))
                     _commandInboundPeers[link] = now.AddMinutes(30);
                 break;
             case "READY" when _commandProbes.TryGetValue(link, out var probe) &&
                 probe.Expires > now && probe.Id == packet.Id:
                 _commandProbes.Remove(link);
                 _commandPeers[link] = now.AddMinutes(20);
-                SetStatus($"Command link verified with {received.From}.");
+                SetStatus($"Command link verified with {received.From} in {HfJs8SettingsDialog.SpeedName(speed)}.");
                 SetActions();
+                if (speed == NormalCommandSpeed && CanReceiveCommandSpeed(station, FastCommandSpeed) && FastCommandListening)
+                    _ = ProbeFastCommandLinkAsync(station, received.From, offset);
                 break;
             case "MSG" when _commandInboundPeers.TryGetValue(link, out var expires) && expires > now:
                 var message = received with { Text = packet.Text };
                 bool saved = StoreReceived(message, notify: true, deliveryId: packet.Id) ||
                     _store.HasJs8Delivery(message, packet.Id);
                 if (saved && station.AutoReply)
-                    QueueNativeReply(HfCommandDelivery.Compose(received.From, "RECEIVED", packet.Id), station, offset);
+                    QueueNativeReply(HfCommandDelivery.Compose(received.From, "RECEIVED", packet.Id), station with { Speed = speed }, offset);
                 break;
         }
         return true;
+    }
+
+    private async Task ProbeFastCommandLinkAsync(Js8StationSettings current, string peer, int offset)
+    {
+        var link = new CommandLink(peer, current.DialHz, FastCommandSpeed);
+        if (!CanSendNative || _settingsDialogOpen || CommandPeerReady(link) || _commandProbes.ContainsKey(link) ||
+            _nativeRxStop is not { } receiver) return;
+
+        string id = HfCommandDelivery.NewId();
+        var probe = new CommandProbe(id, DateTimeOffset.UtcNow.AddMinutes(3));
+        _commandProbes[link] = probe;
+        SetActions();
+        try
+        {
+            var (_, executable) = PrepareNativeTransmit();
+            var fast = current with { Speed = FastCommandSpeed, Offset = offset is >= 100 and <= 3500 ? offset : current.Offset };
+            await SendNativeAsync(HfCommandDelivery.Compose(peer, "CHECK", id), fast, executable);
+            if (_commandProbes.TryGetValue(link, out var pending) && pending == probe)
+            {
+                SetStatus($"Waiting for {peer} to confirm Fast. Normal is available if the probe times out.");
+                await Task.Delay(TimeSpan.FromSeconds(90), receiver.Token);
+            }
+        }
+        catch (Exception error) when (error is IOException or OperationCanceledException or InvalidOperationException or
+            ArgumentException or TimeoutException or UnauthorizedAccessException or Win32Exception or
+            System.Runtime.InteropServices.COMException or JsonException)
+        {
+            // The established Normal link remains available if the Fast attempt fails.
+        }
+        finally
+        {
+            if (_commandProbes.TryGetValue(link, out var pending) && pending == probe)
+            {
+                _commandProbes.Remove(link);
+                if (!IsDisposed && !_txHalted && CommandPeerReady(new(peer, current.DialHz, NormalCommandSpeed)))
+                {
+                    SetStatus($"Fast link unconfirmed with {peer}. Using Normal.");
+                    SetActions();
+                }
+            }
+        }
     }
 
     private void ClearCommandLinks()

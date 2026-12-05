@@ -867,7 +867,8 @@ internal sealed partial class HfJs8View : UserControl
         string command = message.Js8DeliveryId is { } deliveryId
             ? HfCommandDelivery.Compose(message.To, "MSG", deliveryId, message.Text)
             : Js8CallClient.Compose(message.To, message.Text, publicMessage: false);
-        if (!ConfirmTransmission(command, resend: true)) return;
+        if (!ConfirmTransmission(command, resend: true, note: message.Js8DeliveryId is not null && _settings.Station is { } station
+            ? $"JS8 speed: {HfJs8SettingsDialog.SpeedName(station.Speed)}" : null)) return;
         if (NativeReady)
         {
             if (CanSendNative && (message.Js8DeliveryId is null || CommandLinkReady(message.To)))
@@ -881,9 +882,10 @@ internal sealed partial class HfJs8View : UserControl
     }
 
     internal async Task SubmitNativeMessageAsync(string command, string to, string body, HfMessageFormat format,
-        string? ackPeer = null, Guid? resend = null, string? deliveryId = null, int? txOffset = null, bool heartbeatRetry = false)
+        string? ackPeer = null, Guid? resend = null, string? deliveryId = null, int? txOffset = null, bool heartbeatRetry = false, int? commandSpeed = null)
     {
         var (station, executable) = PrepareNativeTransmit();
+        if (commandSpeed is { } speed) station = station with { Speed = speed };
         if (txOffset is >= 100 and <= 3500) station = station with { Offset = txOffset.Value };
         _sending = true;
         try
@@ -910,8 +912,8 @@ internal sealed partial class HfJs8View : UserControl
         }
     }
 
-    private bool ConfirmTransmission(string command, bool resend = false) =>
-        MessageBox.Show(this, $"{(resend ? "Resend" : "Transmit")} as {_callsign}?\n\n{command}", "HFLink TX confirmation",
+    private bool ConfirmTransmission(string command, bool resend = false, string? note = null) =>
+        MessageBox.Show(this, $"{(resend ? "Resend" : "Transmit")} as {_callsign}?\n\n{command}{(note is null ? "" : $"\n\n{note}")}", "HFLink TX confirmation",
             MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
 
     private async Task<bool> SubmitAsync(string command, string to, string body, HfMessageFormat format,
@@ -919,9 +921,11 @@ internal sealed partial class HfJs8View : UserControl
     {
         if (NativeReady)
         {
-            if (!CanSendNative || !ConfirmTransmission(command) || !CanSendNative ||
-                deliveryId is not null && !CommandLinkReady(to)) return false;
-            await SubmitNativeMessageAsync(command, to, body, format, ackPeer, deliveryId: deliveryId);
+            int? speed = deliveryId is null || _settings.Station is not { } station ? null : CommandTransmitSpeed(station, to);
+            if (!CanSendNative || !ConfirmTransmission(command, note: speed is { } value ? $"JS8 speed: {HfJs8SettingsDialog.SpeedName(value)}" : null) ||
+                !CanSendNative || deliveryId is not null && (!CommandLinkReady(to) ||
+                    _settings.Station is not { } active || CommandTransmitSpeed(active, to) != speed)) return false;
+            await SubmitNativeMessageAsync(command, to, body, format, ackPeer, deliveryId: deliveryId, commandSpeed: speed);
             return true;
         }
         if (_txHalted || _sending || _client is not { } client || _lifetime is null || _callsign.Length == 0) return false;
@@ -1439,6 +1443,9 @@ internal sealed partial class HfJs8View : UserControl
         _checkCommandLink.Visible = _sendConfirmed.Visible = inbox && commandDestination;
         _checkCommandLink.Enabled = CanSendNative && commandDestination && call != _callsign;
         _sendConfirmed.Enabled = CanSendNative && commandReady && _draft.Text.Trim().Length > 0;
+        _sendConfirmed.Text = commandReady && _settings.Station is { } commandStation && commandStation.AutoCommandSpeed
+            ? $"Send confirmed ({HfJs8SettingsDialog.SpeedName(CommandTransmitSpeed(commandStation, call))})…"
+            : "Send confirmed…";
         _send.Text = inbox && commandDestination ? "Send standard JS8…" : "Send direct…";
         _repeatBroadcast.Enabled = _broadcastTimer.Enabled || available && _settings.BroadcastSchedule is not null;
         _repeatBroadcast.Text = _broadcastTimer.Enabled ? "Stop repeat" : "Start repeat…";

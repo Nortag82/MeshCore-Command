@@ -124,6 +124,8 @@ internal sealed class HfJs8SettingsDialog : Form
         dial.ValueChanged += (_, _) => cq.Checked = false;
         var info = new TextBox { Name = "hfLinkStationInfo", Text = station?.Info ?? "", MaxLength = Js8StationSettings.InfoLimit,
             PlaceholderText = "Example: FT-450 DIPOLE" };
+        var autoSpeed = new CheckBox { Text = "Try Fast for confirmed Command messages in Normal mode", AutoSize = true,
+            Checked = station?.AutoCommandSpeed ?? false };
         var retry = new CheckBox { Text = "Retry unacknowledged direct messages on recipient heartbeat", AutoSize = true,
             Checked = settings.RetryOnHeartbeat };
         var repeatText = new TextBox { Text = settings.BroadcastSchedule?.Text ?? "", MaxLength = 180 };
@@ -137,7 +139,7 @@ internal sealed class HfJs8SettingsDialog : Form
             ("CAT baud rate", baud), ("Icom CI-V address (hex)", address),
             ("JS8Call band", band), ("Dial frequency (MHz)", dial), ("PTT delay (seconds)", delay), ("JS8 speed", speed),
             ("Transmit audio offset (Hz)", offset), ("Public group", group), ("Inbox relay callsign", relay), ("Automatic replies", auto),
-            ("CQ auto-reply", cq), ("Station info (sent over HF)", info), ("Heartbeat retry", retry),
+            ("CQ auto-reply", cq), ("Station info (sent over HF)", info), ("Heartbeat retry", retry), ("Command auto speed", autoSpeed),
             ("Repeat broadcast text", repeatText), ("Repeat interval (minutes)", repeatMinutes), ("Heartbeat interval (minutes)", heartbeatMinutes)
         })
         {
@@ -181,7 +183,7 @@ internal sealed class HfJs8SettingsDialog : Form
                         station?.TxAudioAttenuationDb ?? 0, info.Text,
                         model is not null ? Js8CatRadio.Hamlib : rig.SelectedIndex == 2 ? Js8CatRadio.IcomIc7610 : Js8CatRadio.YaesuFt450,
                         (int)address.Value,
-                        (HfReceiveChannel)receiveChannel.SelectedIndex, model?.Id ?? 0) }).Validate();
+                        (HfReceiveChannel)receiveChannel.SelectedIndex, model?.Id ?? 0, autoSpeed.Checked) }).Validate();
                 ReplyToCq = cq.Checked;
                 DialogResult = DialogResult.OK;
             }

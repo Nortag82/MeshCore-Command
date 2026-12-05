@@ -39,7 +39,7 @@ public enum HfReceiveChannel { Mix, Left, Right }
 public sealed record Js8StationSettings(string Callsign, string Grid, string Input, string Output, string Ptt,
     string SerialPort, decimal TxDelay, int Speed, int Offset, bool AutoReply,
     int DialHz = 14_078_000, string CatPort = "", int CatBaud = 4800, int TxAudioAttenuationDb = 0, string Info = "",
-    Js8CatRadio CatRadio = Js8CatRadio.YaesuFt450, int CiVAddress = 0x98, HfReceiveChannel ReceiveChannel = HfReceiveChannel.Mix, int HamlibModel = 0)
+    Js8CatRadio CatRadio = Js8CatRadio.YaesuFt450, int CiVAddress = 0x98, HfReceiveChannel ReceiveChannel = HfReceiveChannel.Mix, int HamlibModel = 0, bool AutoCommandSpeed = false)
 {
     public const int InfoLimit = 24;
 

@@ -1172,7 +1172,8 @@ internal sealed class PreviewWindow : Form
                 var fixture = new HfLink(Path.Combine(directory, "hflink-native.sqlite3"));
                 fixture.SaveStation(new HfStation("M0ABC"));
                 const string device = "{0.0.0.00000000}.{01234567-89AB-CDEF-0123-456789ABCDEF}";
-                fixture.SaveJs8Settings(new(Station: new("M0ABC", "IO91", device, device, "VOX", "", .2m, 0, 1500, true)));
+                fixture.SaveJs8Settings(new(Station: new("M0ABC", "IO91", device, device, "VOX", "", .2m, 0, 1500, true,
+                    AutoCommandSpeed: true)));
                 fixture.Queue("G1XYZ", "Example message from the local operator");
             }
             var map = _server is not null && _web.CoreWebView2 is { } core
@@ -1602,22 +1603,19 @@ internal sealed class PreviewWindow : Form
             RxStat("Snr") == "-12 dB" && RxStat("Offset") == "1500 Hz";
         view.SaveCommandContact("G4XYZ", enabled: true);
         const string enhancedId = "11AA22BB3333";
-        void CommandPacket(string text, DateTimeOffset time)
-        {
-            var parameters = JsonSerializer.SerializeToElement(new
-            {
-                FROM = "G4XYZ", TO = "M0ABC", CMD = "MSG", TEXT = $"M0ABC MSG {text}",
-                UTC = time.ToUnixTimeMilliseconds(), DIAL = 14_078_000, OFFSET = 1500, SNR = -12
-            });
-            view.HandleApiMessage(new("RX.DIRECTED", $"G4XYZ: M0ABC MSG {text}", parameters), acknowledgeNative: true);
-        }
+        void CommandPacket(string text, DateTimeOffset time, int speed = 0) =>
+            view.HandleCommandDelivery(new("G4XYZ", "M0ABC", text, "MSG", time, -12), 14_078_000, 1500, speed);
         string confirmed = $"HFLC1 MSG {enhancedId} CONFIRMED TEXT";
         CommandPacket(confirmed, slot.AddMinutes(2));
         bool requiresLinkCheck = fixture.Js8InboxMessages().All(row => row.Js8DeliveryId != enhancedId);
+        view.FastCommandListening = true;
+        CommandPacket("HFLC1 CHECK 66BB55CC4444", slot.AddMinutes(3), speed: 1);
+        bool requiresNormalLinkFirst = view.PendingNativeAcknowledgements == 1;
         CommandPacket("HFLC1 CHECK 44BB55CC6666", slot.AddMinutes(3));
-        CommandPacket(confirmed, slot.AddMinutes(4));
+        CommandPacket("HFLC1 CHECK 77BB55CC4444", slot.AddMinutes(3), speed: 1);
+        CommandPacket(confirmed, slot.AddMinutes(4), speed: 1);
         CommandPacket(confirmed, slot.AddMinutes(5));
-        bool commandReceipt = view.PendingNativeAcknowledgements == 4 &&
+        bool commandReceipt = requiresNormalLinkFirst && view.PendingNativeAcknowledgements == 5 &&
             fixture.Js8InboxMessages().SingleOrDefault(row => row.Js8DeliveryId == enhancedId) is
                 { From: "G4XYZ", Text: "CONFIRMED TEXT", Unread: true };
         bool cqReply = CheckCqReply();
@@ -1643,6 +1641,19 @@ internal sealed class PreviewWindow : Form
             contactStats.Rows[1].Cells[0].Value as string == "G1XYZ" &&
             contactStats.Rows[1].Cells[1].Value as string == "Scotland" &&
             contactStats.Rows[1].Cells[6].Value is 1;
+        if (stats)
+        {
+            var map = (HfWorkedCountryMap)view.Controls.Find("hfStatsCountryMap", true).Single();
+            var grid = (DataGridView)view.Controls.Find("hfLinkStatsContacts", true).Single();
+            var clear = (Button)view.Controls.Find("hfStatsClearCountry", true).Single();
+            float scale = Math.Min((map.ClientSize.Width - 8) / 360f, (map.ClientSize.Height - 8) / 165f);
+            var australia = Point.Round(new PointF(map.ClientSize.Width / 2f + 135f * scale,
+                map.ClientSize.Height / 2f + (7.5f + 25f) * scale));
+            map.SelectAt(australia);
+            stats = grid.RowCount == 1 && grid.Rows[0].Cells[0].Value as string == "VK2ABC" && clear.Visible;
+            clear.PerformClick();
+            stats &= grid.RowCount == 2 && !clear.Visible;
+        }
         await fixture.SubmitJs8Async("M0ABC", "G2XYZ", "CHECK AT RELAY", HfMessageFormat.Js8Relay, () => Task.CompletedTask);
         await fixture.SubmitJs8Async("M0ABC", "G2XYZ", "TU 4 CQ SNR -12 GRID IO91 FT-450 DIPOLE",
             HfMessageFormat.Js8CqReply, () => Task.CompletedTask, dialHz: 14_078_000);

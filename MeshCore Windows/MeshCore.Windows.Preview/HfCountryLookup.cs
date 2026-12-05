@@ -32,7 +32,7 @@ internal static class HfCountryLookup
         return found;
     }
 
-    private static string CountryAt(double lat, double lng) =>
+    internal static string CountryAt(double lat, double lng) =>
         Areas.Value.FirstOrDefault(area =>
             lng >= area.West && lng <= area.East && lat >= area.South && lat <= area.North &&
             Contains(area.Rings[0], lat, lng) && !area.Rings.Skip(1).Any(hole => Contains(hole, lat, lng)))?.Name ?? "";
