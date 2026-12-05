@@ -751,6 +751,43 @@ internal sealed class PreviewWindow : Form
                                     await Task.Delay(200);
                                 }
                             }
+                            if (_integrationIp is null && Environment.ExitCode == 0)
+                            {
+                                string editLayout = await _web.CoreWebView2.ExecuteScriptAsync("""
+                                    (() => {
+                                        const doc = document.querySelector('iframe').contentDocument;
+                                        const header = doc.querySelector('.conversation-head');
+                                        const editor = doc.getElementById('conversation-edit-form');
+                                        const messages = doc.getElementById('message-list');
+                                        const composer = doc.getElementById('composer');
+                                        const bounds = element => {
+                                            const { top, bottom, height } = element.getBoundingClientRect();
+                                            return { top, bottom, height };
+                                        };
+                                        const before = bounds(messages);
+                                        doc.getElementById('conversation-edit').click();
+                                        const opened = !editor.hidden &&
+                                            bounds(editor).top >= bounds(header).bottom - 1 &&
+                                            bounds(editor).bottom <= bounds(messages).top + 1 &&
+                                            bounds(messages).height > 0 &&
+                                            bounds(messages).bottom <= bounds(composer).top + 1;
+                                        const openBounds = [header, editor, messages, composer].map(bounds);
+                                        const editorVisible = !editor.hidden;
+                                        doc.getElementById('conversation-edit-cancel').click();
+                                        const after = bounds(messages);
+                                        return opened && editor.hidden &&
+                                            Math.abs(after.top - before.top) <= 1 &&
+                                            Math.abs(after.bottom - before.bottom) <= 1 ||
+                                            { opened, editorVisible, hidden: editor.hidden, openBounds, before, after,
+                                                disabled: doc.getElementById('conversation-edit').disabled };
+                                    })()
+                                    """);
+                                if (editLayout != "true")
+                                {
+                                    Console.Error.WriteLine("Channel editor layout check failed: " + editLayout);
+                                    Environment.ExitCode = 1;
+                                }
+                            }
                             if (_integrationIp is null && !_seedHistory && Environment.ExitCode == 0)
                             {
                                 string preserved = await _web.CoreWebView2.ExecuteScriptAsync("localStorage.getItem('mcc-profile-secure-test')==='synthetic-secret-reference' && localStorage.getItem('mcc-profile-map-test')==='synthetic-map'");
