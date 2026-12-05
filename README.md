@@ -92,9 +92,13 @@ See radio status, recent activity, monitored nodes and quick actions in one plac
 ![Overview showing an example radio, message activity and monitored node](docs/images/native/overview.png)
 
 ### Messages
-Switch between direct messages, channels and rooms; unread counts show which tabs and conversations have new messages. Choose a flood scope for a channel.
+Switch between direct messages, channels and rooms. Unread counts show which tabs and conversations have new messages. The channel list and conversation header identify channels as Public, Hashtag or Private based on the saved key.
 
-![Example channel conversation and flood scope selector](docs/images/native/messages.png)
+![Windows Messages showing Public, Hashtag and Private channel labels and the Share channel button](docs/images/native/messages.png)
+
+Select **Edit** to update the channel name or key on your radio. Select **Share channel** to copy a MeshCore invite link or the channel name and key. Send private invites privately because they include the shared key. A **Queued · no delivery confirmation** status means your radio accepted the channel message for sending. Channel messages have no per-recipient receipt, including on private channels.
+
+[See the channel editing and sharing screenshots](docs/SCREENSHOTS.md#edit-and-share-channels).
 
 The TX and RX indicators summarize observed activity; they do not show continuous radio airtime.
 

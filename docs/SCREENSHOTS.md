@@ -2,7 +2,7 @@
 
 The Windows captures use simulated signals, contacts, messages, telemetry and map objects. Map data © OpenStreetMap contributors.
 
-For the current JS8 interface, see the [HFLink operating guide](HFLINK.md). The HFLink screenshots below show the earlier Mercury-based interface in Windows 2.0.48–2.0.53. The remaining Windows images show 2.0.43.
+For the current JS8 interface, see the [HFLink operating guide](HFLINK.md). The HFLink screenshots below show the earlier Mercury-based interface in Windows 2.0.48–2.0.53. The Messages and channel screenshots show Windows 2.0.97. The other Windows screenshots show 2.0.43.
 
 The native firmware dialog is not pictured here. The Android images in the README use the HTML from the released Android 0.2.15 APK with a simulated bridge; they are not photographs of a phone or live radio session.
 
@@ -38,13 +38,23 @@ Radio status, recent activity and monitored nodes.
 
 ## Messages
 
-Channels, direct conversations and rooms.
+The channel list shows Public, Hashtag and Private labels based on the saved key. **Queued · no delivery confirmation** means the local radio accepted the message for sending. Channels, including private channels, have no per-recipient delivery receipts.
 
-![Messages](images/native/messages.png)
+![Messages showing an example private channel beside Public and Hashtag channels](images/native/messages.png)
+
+## Edit and share channels
+
+Open a channel and select **Edit** to change its name or shared key on the connected radio. Leave the key field blank to keep the current key.
+
+![Channel editor above the conversation, with fields for the name and optional new shared key](images/native/channel-edit.png)
+
+Select **Share channel** to copy a MeshCore invite link or copy the name and key for manual setup. Send private invites privately because they include the shared key.
+
+![Share channel dialog with options to copy the invite link or the name and key](images/native/channel-share.png)
 
 ## Channel message actions
 
-Right-click a channel message to find an existing contact or import a contact card.
+Right-click a channel message to copy its text, find or add the sender, or reply.
 
 ![Channel message actions](images/native/message-actions.png)
 
