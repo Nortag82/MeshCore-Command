@@ -6,6 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AssemblyName>MeshCore Command</AssemblyName>
+    <ApplicationIcon>..\assets\meshcore-command.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\MeshCore.Windows.Core\MeshCore.Windows.Core.csproj" />

@@ -28,6 +28,13 @@ internal static class Program
                 if (Version == "0.0.0") throw new InvalidOperationException("The test needs a version newer than 0.0.0.");
                 InstallAsync(root, new Progress<string>(), version: "0.0.0").GetAwaiter().GetResult();
                 string previous = VersionedInstall.ResolveCurrent(root);
+                string launcher = Path.Combine(root, LauncherName);
+                long launcherSize = new FileInfo(launcher).Length;
+                using (var previousLauncher = File.Open(launcher, FileMode.Append)) previousLauncher.WriteByte(0);
+                string testPrograms = Path.Combine(root, "test-programs"), testDesktop = Path.Combine(root, "test-desktop");
+                Directory.CreateDirectory(testPrograms);
+                Directory.CreateDirectory(testDesktop);
+                PreviewShortcut.EnsureInstalled(testPrograms, launcher);
                 var start = new System.Diagnostics.ProcessStartInfo("powershell.exe") { UseShellExecute = false, CreateNoWindow = true };
                 start.ArgumentList.Add("-NoProfile"); start.ArgumentList.Add("-NonInteractive"); start.ArgumentList.Add("-Command"); start.ArgumentList.Add("Start-Sleep -Milliseconds 700");
                 using var parent = System.Diagnostics.Process.Start(start) ?? throw new IOException("Update test process could not start.");
@@ -53,6 +60,9 @@ internal static class Program
                 if (updater.ExitCode != 0) throw new IOException("Update test installer failed.");
                 if (!parent.HasExited || !File.Exists(previous) || !VersionedInstall.ResolveCurrent(root).Contains(Path.DirectorySeparatorChar + Version + Path.DirectorySeparatorChar))
                     throw new IOException("Isolated update did not preserve and activate versions correctly.");
+                if (new FileInfo(launcher).Length != launcherSize || !File.Exists(Path.Combine(testPrograms, "MeshCore Command.lnk")) ||
+                    !File.Exists(Path.Combine(testDesktop, "MeshCore Command.lnk")))
+                    throw new IOException("Isolated update did not refresh the launcher and ensure both shortcuts exist.");
             }
             catch { Environment.ExitCode = 1; }
             finally
@@ -74,6 +84,8 @@ internal static class Program
                     throw new ArgumentException("Invalid test root.");
                 var handoff = ParseHandoff(args);
                 UpdateAsync(root, handoff.Pid, handoff.Start, launch: true, testLaunch: true).GetAwaiter().GetResult();
+                string? shortcutError = EnsureInstalledShortcuts(root, Path.Combine(root, "test-programs"), Path.Combine(root, "test-desktop"));
+                if (shortcutError is not null) throw new IOException(shortcutError);
             }
             catch { Environment.ExitCode = 1; }
             return;
@@ -107,6 +119,23 @@ internal static class Program
                 try { PreviewShortcut.Create(shortcuts, Path.Combine(root, LauncherName)); throw new InvalidOperationException("Existing shortcut was replaced."); }
                 catch (IOException) { }
                 if (!File.ReadAllBytes(link).SequenceEqual(original)) throw new IOException("Existing shortcut was modified.");
+                string testDesktop = Path.Combine(root, "test-desktop");
+                Directory.CreateDirectory(testDesktop);
+                string? shortcutError = EnsureInstalledShortcuts(root, shortcuts, testDesktop);
+                if (shortcutError is not null || !File.Exists(Path.Combine(testDesktop, "MeshCore Command.lnk")))
+                    throw new IOException("Desktop shortcut did not install. " + shortcutError);
+                using (Icon installerIcon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? throw new IOException("Installer icon missing."))
+                using (Icon launcherIcon = Icon.ExtractAssociatedIcon(Path.Combine(root, LauncherName)) ?? throw new IOException("Launcher icon missing."))
+                using (Bitmap expectedIcon = installerIcon.ToBitmap())
+                using (Bitmap actualIcon = launcherIcon.ToBitmap())
+                {
+                    if (expectedIcon.Size != actualIcon.Size ||
+                        !Enumerable.Range(0, expectedIcon.Width * expectedIcon.Height).All(pixel =>
+                        {
+                            int x = pixel % expectedIcon.Width, y = pixel / expectedIcon.Width;
+                            return expectedIcon.GetPixel(x, y) == actualIcon.GetPixel(x, y);
+                        })) throw new IOException("The shortcuts would not show the MeshCore Command icon.");
+                }
                 string installedLink = PreviewShortcut.EnsureInstalled(shortcuts, Path.Combine(root, LauncherName));
                 if (Path.GetFileName(installedLink) != "MeshCore Command.lnk" ||
                     PreviewShortcut.EnsureInstalled(shortcuts, Path.Combine(root, LauncherName)) != installedLink)
@@ -294,6 +323,7 @@ internal static class Program
             {
                 WebView2Prerequisite.RequireInstalled();
                 LegacyUpgradeAsync(args).GetAwaiter().GetResult();
+                if (EnsureInstalledShortcuts(InstallRoot) is string shortcutError) System.Diagnostics.Debug.WriteLine(shortcutError);
             }
             catch (Exception error)
             {
@@ -311,8 +341,7 @@ internal static class Program
                 WebView2Prerequisite.RequireInstalled();
                 string root = InstallRoot;
                 UpdateAsync(root, handoff.Pid, handoff.Start, launch: true).GetAwaiter().GetResult();
-                try { EnsureStartMenuShortcut(root); }
-                catch (Exception error) { System.Diagnostics.Debug.WriteLine("Start menu shortcut: " + error.Message); }
+                if (EnsureInstalledShortcuts(root) is string shortcutError) System.Diagnostics.Debug.WriteLine(shortcutError);
             }
             catch (Exception error)
             {
@@ -506,20 +535,7 @@ internal static class Program
             { await archive.CopyToAsync(file, cancellationToken); await file.FlushAsync(cancellationToken); }
             progress.Report("Verifying application files…");
             string staged = await InstallPackage.StageAsync(temporary, Path.Combine(target, "staging"), cancellationToken);
-            string launcher = Path.Combine(target, LauncherName);
-            if (!File.Exists(launcher))
-            {
-                string tempLauncher = Path.Combine(target, ".launcher-" + Guid.NewGuid().ToString("N") + ".tmp");
-                try
-                {
-                    await using (Stream source = Resource("InstallerLauncher"))
-                    await using (var output = new FileStream(tempLauncher, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, FileOptions.Asynchronous))
-                    { await source.CopyToAsync(output, cancellationToken); await output.FlushAsync(cancellationToken); }
-                    File.Move(tempLauncher, launcher, overwrite: false);
-                }
-                finally { if (File.Exists(tempLauncher)) File.Delete(tempLauncher); }
-            }
-            else if ((File.GetAttributes(launcher) & FileAttributes.ReparsePoint) != 0) throw new IOException("The existing launcher cannot be a link.");
+            await InstallLauncherAsync(target, cancellationToken);
             progress.Report("Activating MeshCore Command…");
             string targetVersion = version ?? Version;
             if (allowVerifiedResume && Directory.Exists(Path.Combine(target, "versions", targetVersion)))
@@ -535,8 +551,54 @@ internal static class Program
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
 
-    internal static void EnsureStartMenuShortcut(string root) =>
-        PreviewShortcut.EnsureInstalled(Environment.GetFolderPath(Environment.SpecialFolder.Programs), Path.Combine(root, LauncherName));
+    private static async Task InstallLauncherAsync(string root, CancellationToken cancellationToken)
+    {
+        string launcher = Path.Combine(root, LauncherName);
+        bool exists = File.Exists(launcher);
+        if (exists && (File.GetAttributes(launcher) & FileAttributes.ReparsePoint) != 0)
+            throw new IOException("The existing launcher cannot be a link.");
+        await using Stream source = Resource("InstallerLauncher");
+        if (exists)
+        {
+            bool matches;
+            await using (FileStream previous = File.OpenRead(launcher))
+            {
+                byte[] expected = await System.Security.Cryptography.SHA256.HashDataAsync(source, cancellationToken);
+                byte[] actual = await System.Security.Cryptography.SHA256.HashDataAsync(previous, cancellationToken);
+                matches = actual.AsSpan().SequenceEqual(expected);
+            }
+            if (matches) return;
+            source.Position = 0;
+        }
+        string temporary = Path.Combine(root, ".launcher-" + Guid.NewGuid().ToString("N") + ".tmp");
+        try
+        {
+            await using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, FileOptions.Asynchronous))
+            {
+                await source.CopyToAsync(output, cancellationToken);
+                await output.FlushAsync(cancellationToken);
+            }
+            File.Move(temporary, launcher, overwrite: exists);
+        }
+        finally { if (File.Exists(temporary)) File.Delete(temporary); }
+    }
+
+    internal static string? EnsureInstalledShortcuts(string root, string? programs = null, string? desktop = null)
+    {
+        string launcher = Path.Combine(root, LauncherName);
+        var errors = new List<string>();
+        foreach (var (label, folder, allowRedirectedDirectory) in new[]
+        {
+            ("Start menu", programs ?? Environment.GetFolderPath(Environment.SpecialFolder.Programs), false),
+            ("desktop", desktop ?? Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), true)
+        })
+        {
+            try { PreviewShortcut.EnsureInstalled(folder, launcher, allowRedirectedDirectory); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException or ArgumentException)
+            { errors.Add($"Windows could not create a {label} shortcut. {error.Message}"); }
+        }
+        return errors.Count == 0 ? null : string.Join(" ", errors);
+    }
 
     internal static async Task UpdateAsync(string root, int parentPid, long parentStart, bool launch, CancellationToken cancellationToken = default, bool testLaunch = false)
     {
@@ -701,8 +763,8 @@ internal sealed class InstallerWindow : Form
             {
                 await Program.InstallAsync(root, new Progress<string>(message => _status.Text = message));
                 ShowLaunch();
-                try { Program.EnsureStartMenuShortcut(root); }
-                catch (Exception error) { _status.Text = "MeshCore Command is installed. Windows could not create a Start menu shortcut. " + error.Message; }
+                if (Program.EnsureInstalledShortcuts(root) is string shortcutError)
+                    _status.Text = "MeshCore Command is installed. " + shortcutError;
             }
             catch (Exception error) { _status.Text = error.Message; }
             finally { _busy = false; RefreshPrerequisite(); }
