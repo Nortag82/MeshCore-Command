@@ -787,6 +787,29 @@ internal sealed class PreviewWindow : Form
                                     Console.Error.WriteLine("Channel editor layout check failed: " + editLayout);
                                     Environment.ExitCode = 1;
                                 }
+                                for (int i = 0; i < 30; i++)
+                                {
+                                    string path = await _web.CoreWebView2.ExecuteScriptAsync("""
+                                        (() => {
+                                            const doc = document.querySelector('iframe').contentDocument;
+                                            const bubble = [...doc.querySelectorAll('.bubble')].find(row => row.textContent.includes('Synthetic:'));
+                                            const button = bubble?.querySelector('.message-view-path');
+                                            const dialog = doc.getElementById('channel-path-dialog');
+                                            if (!button || button.hidden) return false;
+                                            button.click();
+                                            const ids = [...doc.querySelectorAll('#channel-path-hops li')].map(item => item.textContent);
+                                            dialog.close();
+                                            return ids.join('/') === 'Unknown repeater · 1234/Unknown repeater · ABCD';
+                                        })()
+                                        """);
+                                    if (path == "true") break;
+                                    if (i == 29)
+                                    {
+                                        Console.Error.WriteLine("Channel message path dialog check failed.");
+                                        Environment.ExitCode = 1;
+                                    }
+                                    await Task.Delay(100);
+                                }
                                 string share = await _web.CoreWebView2.ExecuteScriptAsync("""
                                     (() => {
                                         const doc = document.querySelector('iframe').contentDocument;
@@ -1957,7 +1980,25 @@ internal sealed class SyntheticBoard(string message, Func<bool>? canDeliver = nu
 {
     public FrameQueue Received { get; } = new();
     public bool Connected => true;
+    private static readonly byte[] ChannelKey = Convert.FromHexString("8b3387e9c5cdea6ac9e5edbaa115cd72");
+    private const byte ChannelPathLength = 0x42;
     private bool _messageSent;
+
+    private static byte[] CaptureChannelPacket(uint timestamp, byte[] text)
+    {
+        byte[] plain = new byte[(5 + text.Length + 15) / 16 * 16];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(plain, timestamp);
+        text.CopyTo(plain, 5);
+        using var aes = System.Security.Cryptography.Aes.Create();
+        aes.Key = ChannelKey;
+        byte[] encrypted = aes.EncryptEcb(plain, System.Security.Cryptography.PaddingMode.None);
+        byte[] macKey = new byte[32];
+        ChannelKey.CopyTo(macKey, 0);
+        byte[] mac = System.Security.Cryptography.HMACSHA256.HashData(macKey, encrypted);
+        byte channelHash = System.Security.Cryptography.SHA256.HashData(ChannelKey)[0];
+        return [0x88, 28, 160, 0x15, ChannelPathLength, 0x12, 0x34, 0xAB, 0xCD, channelHash, mac[0], mac[1], .. encrypted];
+    }
+
     public async Task SendAsync(ReadOnlyMemory<byte> payload, CancellationToken cancellationToken = default)
     {
         byte[] request = payload.ToArray();
@@ -1979,10 +2020,15 @@ internal sealed class SyntheticBoard(string message, Func<bool>? canDeliver = nu
             case 4: writer.Write((byte)4); writer.Write((uint)0); break;
             case 20: writer.Write((byte)12); writer.Write((ushort)4000); break;
             case 31 when request.Length > 1 && request[1] == 0:
-                writer.Write((byte)18); writer.Write((byte)0); var name = new byte[32]; Encoding.UTF8.GetBytes("Public").CopyTo(name, 0); writer.Write(name); writer.Write(Convert.FromHexString("8b3387e9c5cdea6ac9e5edbaa115cd72")); break;
+                writer.Write((byte)18); writer.Write((byte)0); var name = new byte[32]; Encoding.UTF8.GetBytes("Public").CopyTo(name, 0); writer.Write(name); writer.Write(ChannelKey); break;
             case 10 when !_messageSent:
-                _messageSent = true; writer.Write((byte)8); writer.Write((byte)0); writer.Write((byte)0); writer.Write((byte)0);
-                writer.Write((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds()); writer.Write(Encoding.UTF8.GetBytes("Synthetic: " + message + "\0")); break;
+                _messageSent = true;
+                uint timestamp = (uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                byte[] text = Encoding.UTF8.GetBytes("Synthetic: " + message);
+                Received.Enqueue(CaptureChannelPacket(timestamp, text));
+                Received.Enqueue([0x83]);
+                writer.Write((byte)8); writer.Write((byte)0); writer.Write(ChannelPathLength); writer.Write((byte)0);
+                writer.Write(timestamp); writer.Write(text); break;
             case 10: writer.Write((byte)10); break;
             default: writer.Write((byte)1); writer.Write((byte)1); break;
         }

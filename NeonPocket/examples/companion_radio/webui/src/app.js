@@ -18,6 +18,7 @@ import {createSituationMap} from "./situation-map.js";
 import {createSecureComs} from './secure-coms.js';
 import {createMonitoring} from './monitoring.js';
 import { createContactMap } from "./contact-map.js";
+import { createChannelPathCapture, describeRepeaterHop, parseObservedPacket, storedChannelPath } from "./packet-path.js";
 import { createFavorites } from "./favorites.js";
 import { createContactsTools, matchesConversation } from "./contacts.js";
 import { createKeywordWatch } from "./keyword-watch.js";
@@ -348,6 +349,7 @@ let recovering = false;
 let recoveryAttempts = 0;
 let incomingNotificationsReady = false;
 let pendingIncomingMessages = [];
+const channelPathCapture = createChannelPathCapture();
 let advertSending = false;
 let messageMenuTarget = null;
 const favorites = createFavorites(window.localStorage);
@@ -464,6 +466,7 @@ function readHistory(key) {
         unread: Boolean(item.unread),
         snr: Number.isFinite(item.snr) ? item.snr : undefined,
         pathLen: Number.isInteger(item.pathLen) && item.pathLen >= 0 && item.pathLen <= 255 ? item.pathLen : undefined,
+        repeaterPath: item.key.startsWith("ch:") && item.direction === "in" ? storedChannelPath(item.repeaterPath, item.pathLen) : undefined,
         floodRegion: typeof item.floodRegion === "string" ? item.floodRegion.slice(0, 40) : undefined,
         routeType: ["direct", "flood"].includes(item.routeType) ? item.routeType : undefined,
         authorPrefix: typeof item.authorPrefix === "string" && /^[0-9a-f]{8}$/.test(item.authorPrefix) ? item.authorPrefix : undefined,
@@ -487,16 +490,16 @@ function loadHistoryForNode() {
   }
 }
 function channelKey(channel) { return `ch:${channel.channelIdx}`; }
-function mutedChannelId(key) {
+function channelScopeId(key) {
   const channel = state.channels.find((item) => channelKey(item) === key);
   return channel && historyKey() ? `${channel.channelIdx}:${channel.name}` : "";
 }
 function channelScope(key) {
-  const id = mutedChannelId(key); if (!id) return 'default';
+  const id = channelScopeId(key); if (!id) return 'default';
   try { const values = JSON.parse(localStorage.getItem(`${historyKey()}:channel-scopes`) || '{}'); return typeof values[id] === 'string' ? values[id] : 'default'; } catch { return 'default'; }
 }
 function saveChannelScope(key, value) {
-  const id = mutedChannelId(key); if (!id) return;
+  const id = channelScopeId(key); if (!id) return;
   try { const store = `${historyKey()}:channel-scopes`, values = JSON.parse(localStorage.getItem(store) || '{}'); values[id] = value; localStorage.setItem(store, JSON.stringify(values)); } catch { toast('Could not save channel scope', 'error'); }
 }
 function showChannelScope(key) {
@@ -504,6 +507,11 @@ function showChannelScope(key) {
   select.value = [...select.options].some(o => o.value === scope && o.value !== 'custom') ? scope : 'custom';
   $('custom-region').hidden = select.value !== 'custom'; $('custom-region').value = select.value === 'custom' ? scope : '';
 }
+function matchesMutedChannel(entry, slot) {
+  // Earlier versions saved "slot:name". Keep those mutes after a channel rename.
+  return typeof entry === "string" && (entry === slot || entry.startsWith(`${slot}:`));
+}
+
 function channelIsMuted(key) {
   const identity = historyKey();
   if (!identity) return false;
@@ -515,22 +523,24 @@ function channelIsMuted(key) {
     if (!key.startsWith('ch:')) return false;
     const values = JSON.parse(localStorage.getItem(`${identity}:muted-channels`) || '[]');
     if (!Array.isArray(values)) return false;
-    const id = mutedChannelId(key);
-    // If channel refresh failed, retain the stored mute for this radio slot.
-    return id ? values.includes(id) : values.some(value => typeof value === 'string' && value.startsWith(`${key.slice(3)}:`));
+    return values.some(entry => matchesMutedChannel(entry, key.slice(3)));
   } catch { return false; }
 }
 function toggleChannelMute(key) {
   const direct = key.startsWith('dm:');
-  const id = direct ? key.slice(3) : mutedChannelId(key); if (!id || !historyKey()) return;
+  const identity = historyKey(), id = key.slice(3);
+  if (!identity || !id || (!direct && !key.startsWith('ch:'))) return;
   try {
-    const store = `${historyKey()}:${direct ? 'muted-contacts' : 'muted-channels'}`;
+    const store = `${identity}:${direct ? 'muted-contacts' : 'muted-channels'}`;
     const saved = JSON.parse(localStorage.getItem(store) || "[]");
-    const values = new Set(Array.isArray(saved) ? saved.filter(v => typeof v === "string") : []);
-    values.has(id) ? values.delete(id) : values.add(id);
-    localStorage.setItem(store, JSON.stringify([...values]));
+    const values = Array.isArray(saved) ? saved : [];
+    const matches = entry => direct ? entry === id : matchesMutedChannel(entry, id);
+    const remaining = values.filter(entry => !matches(entry));
+    const muted = remaining.length === values.length;
+    if (muted) remaining.push(id);
+    localStorage.setItem(store, JSON.stringify(remaining));
     renderMessages(); renderHome();
-    toast(`${direct ? "Contact" : "Channel"} ${values.has(id) ? "muted" : "unmuted"}`);
+    toast(`${direct ? "Contact" : "Channel"} ${muted ? "muted" : "unmuted"}`);
   } catch { toast("Could not save mute setting", "error"); }
 }
 function contactKey(contact) { return `dm:${hex(contact.publicKey)}`; }
@@ -714,8 +724,9 @@ function addMessage(message) {
   state.messages.push(item);
   if (state.messages.length > MAX_HISTORY_MESSAGES) state.messages.splice(0, state.messages.length - MAX_HISTORY_MESSAGES);
   persistHistory();
-  keywordWatch.check(item, {muted: channelIsMuted(item.key)});
-  if (item.direction === "in" && !channelIsMuted(item.key)) {
+  const muted = channelIsMuted(item.key);
+  keywordWatch.check(item, {muted});
+  if (item.direction === "in" && !muted) {
     const {kind, label} = messageSource(item);
     window.__MCC_NOTIFY_BOARD_MESSAGE?.(label);
     toast(`${kind} message · ${label}`, "warn");
@@ -743,13 +754,26 @@ function ingestWaiting(item) {
     txActivity.received();
     if (commandDiscovery.ingest(message)) return;
     const key = `ch:${message.channelIdx}`;
-    addMessage({ id: messageId("channel", key, message.senderTimestamp, message.text), key, text: message.text, timestamp: message.senderTimestamp, direction: "in", status: "received", unread: true, snr: message.snr, pathLen: message.pathLen });
+    const added = addMessage({ id: messageId("channel", key, message.senderTimestamp, message.text), key, text: message.text, timestamp: message.senderTimestamp, direction: "in", status: "received", unread: true, snr: message.snr, pathLen: message.pathLen });
+    if (added) captureChannelPath(added, message);
   }
 }
 
 async function saveOwnLocation(latitude,longitude){
  await setRadioLocation({getState:()=>state,getConnection:()=>connection,exclusive,hex},latitude,longitude);
  fillMeshSettings();renderHome();renderRadio();renderMore();
+}
+
+function captureChannelPath(item, message) {
+  const channel = state.channels.find(channel => channel.channelIdx === message.channelIdx);
+  const owner = historyKey();
+  if (!channel || !owner) return;
+  void channelPathCapture.match(message, channel.secret).then(path => {
+    if (!path || historyKey() !== owner || !state.messages.includes(item)) return;
+    item.repeaterPath = path;
+    persistHistory();
+    if (openChannelPathMessage === item && $("channel-path-dialog").open) renderChannelPath(item);
+  }).catch(() => { /* The message remains available with its radio-reported hop count. */ });
 }
 
 function refreshNearbyFromContacts() {
@@ -1058,6 +1082,29 @@ let renderedMessageKey = null;
 const MESSAGE_PAGE_SIZE = 100;
 let renderedMessageLimit = MESSAGE_PAGE_SIZE;
 let loadingOlderMessages = false;
+let openChannelPathMessage = null;
+$("channel-path-dialog").addEventListener("close", () => { openChannelPathMessage = null; });
+
+function renderChannelPath(message) {
+  const hops = $("channel-path-hops");
+  hops.replaceChildren();
+  const path = message.repeaterPath;
+  if (path?.length) {
+    text("channel-path-summary", "Repeaters in the order recorded by the packet. Names come from your contact list.");
+    for (const hash of path) hops.append(element("li", "", `${describeRepeaterHop(hash, state.contacts)} · ${hash.toUpperCase()}`));
+  } else if (Number.isInteger(message.pathLen) && message.pathLen >= 0 && message.pathLen <= 128 && (message.pathLen & 63) === 0) {
+    text("channel-path-summary", "Your radio received this message without a repeater hop.");
+  } else {
+    text("channel-path-summary", "No repeater IDs were captured for this message. " + messageRouteDetails(message));
+  }
+}
+
+function showChannelPath(message) {
+  openChannelPathMessage = message;
+  renderChannelPath(message);
+  $("channel-path-dialog").showModal();
+}
+
 function messageRouteDetails(message) {
   let hops = "Hops: not reported";
   if (message.direction === "in" && Number.isInteger(message.pathLen) && message.pathLen >= 0 && message.pathLen <= 255) {
@@ -1201,6 +1248,10 @@ function renderMessages() {
     if (!bubble) {
       bubble = element("article", "bubble"); bubble.dataset.messageId = String(message.id);
       bubble.append(element("p", "message-body"), element("small", "message-meta"), element("small", "message-delivered"), element("small", "message-route"));
+      const viewPath = element("button", "message-view-path", "View path");
+      viewPath.type = "button";
+      viewPath.addEventListener("click", () => showChannelPath(bubble._message));
+      bubble.append(viewPath);
       const markRead = element("button", "message-mark-read", "Mark read");
       markRead.type = "button";
       markRead.addEventListener("click", () => {
@@ -1235,6 +1286,7 @@ function renderMessages() {
     if (delivered.textContent !== deliveryText) delivered.textContent = deliveryText;
     const route = bubble.querySelector('.message-route'), routeText = messageRouteDetails(message);
     if (route.textContent !== routeText) route.textContent = routeText;
+    bubble.querySelector(".message-view-path").hidden = message.direction !== "in" || !message.key.startsWith("ch:");
     if (bubble !== next) list.insertBefore(bubble, next);
     next = bubble.nextElementSibling;
   }
@@ -1978,6 +2030,7 @@ async function cleanupFullContacts(radio,advert){
 function bindConnectionEvents(radio) {
   incomingNotificationsReady = false;
   pendingIncomingMessages = [];
+  channelPathCapture.clear();
   const receive = (item) => {
     if (!incomingNotificationsReady) pendingIncomingMessages.push(item);
     else ingestWaiting(item);
@@ -1991,19 +2044,23 @@ function bindConnectionEvents(radio) {
     setTimeout(() => $("boot").classList.add("hidden"), 220);
     exclusive(syncAll).then(() => { recoveryAttempts = 0; }).catch(() => toast("Initial sync failed", "error"));
   });
-  radio.on("disconnected", () => { incomingNotificationsReady = false; setLink("offline"); });
+  radio.on("disconnected", () => { incomingNotificationsReady = false; channelPathCapture.clear(); setLink("offline"); });
   radio.on("transport-busy", () => {
     setLink("busy");
     $("boot").classList.add("hidden");
     toast("Another tab controls this radio. Close it, then tap the link status to retry.", "warn");
   });
-  radio.on("transport-state", () => { incomingNotificationsReady = false; setLink("reconnecting"); toast("Link interrupted — reconnecting", "warn"); });
+  radio.on("transport-state", () => { incomingNotificationsReady = false; channelPathCapture.clear(); setLink("reconnecting"); toast("Link interrupted — reconnecting", "warn"); });
   radio.on("transport-restored", () => {
     setLink("connected");
     toast("Link restored — resyncing");
     exclusive(syncAll).then(() => { recoveryAttempts = 0; }).catch(() => toast("Resync failed", "error"));
   });
-  radio.on(Constants.PushCodes.MsgWaiting, () => { if (radio.ready) exclusive(syncMessages).catch(() => toast("Message sync failed", "error")); });
+  radio.on(Constants.PushCodes.MsgWaiting, () => {
+    if (radio !== connection) return;
+    channelPathCapture.messageWaiting();
+    if (radio.ready) exclusive(syncMessages).catch(() => toast("Message sync failed", "error"));
+  });
   radio.on(Constants.PushCodes.NewAdvert, (advert) => {
     // A new-advert push can describe a discovered contact that the radio did not save.
     if(connection===radio)lastNewAdvert={contact:advert,time:Date.now()};
@@ -2017,7 +2074,9 @@ function bindConnectionEvents(radio) {
   });
   radio.on(Constants.PushCodes.LogRxData, (sample) => {
     txActivity.received();
-    contactMap.ingest(sample);
+    const packet = parseObservedPacket(sample.raw);
+    if (radio === connection) channelPathCapture.receive(sample, packet);
+    contactMap.ingest(sample, packet);
     state.radio = { ...(state.radio || {}), lastRssi: sample.lastRssi, lastSnr: sample.lastSnr };
     state.rfSamples.push(sample.lastRssi); state.rfSamples = state.rfSamples.slice(-36); renderHome(); renderRadio();
   });

@@ -19,7 +19,8 @@ public sealed record Js8BroadcastSchedule(string Text, int Minutes = 15)
 }
 
 public sealed record Js8LinkSettings(int Port = 2442, string PublicGroup = "@ALLCALL", string Relay = "", Js8StationSettings? Station = null,
-    Js8BroadcastSchedule? BroadcastSchedule = null, int HeartbeatMinutes = 15, bool RetryOnHeartbeat = false)
+    Js8BroadcastSchedule? BroadcastSchedule = null, int HeartbeatMinutes = 15, bool RetryOnHeartbeat = false,
+    bool ShowWaterfall = true, bool HideHeartbeats = false)
 {
     public Js8LinkSettings Validate()
     {

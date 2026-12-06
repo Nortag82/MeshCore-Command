@@ -16,7 +16,7 @@ test('muted channels and contacts retain messages without alerts, including befo
     channelSender(message){return /^([^:]+): /.exec(message.text)?.[1]||''},
     targetInfo:key=>key==='dm:0a0b'?{name:'Friend'}:key==='ch:2'?{name:'#Other'}:null,
     channelKey:c=>`ch:${c.channelIdx}`,hex:a=>Array.from(a,b=>b.toString(16).padStart(2,'0')).join(''),
-    renderMessages(){},renderHome(){},persistHistory(){},toast(text){toasts.push(text)},
+    renderMessages(){},renderHome(){},persistHistory(){},channelPathCapture:{match:async()=>undefined},toast(text){toasts.push(text)},
     keywordWatch:{check:(m,options)=>keywords.push(options.muted)},
     window:{__MCC_NOTIFY_BOARD_MESSAGE:label=>board.push(label)},document:{hidden:true},
     fetch:(url,request)=>{alerts.push({url,...JSON.parse(request.body)});return Promise.resolve()}, MAX_HISTORY_MESSAGES:100,
@@ -25,7 +25,7 @@ test('muted channels and contacts retain messages without alerts, including befo
     incomingNotificationsReady:false,pendingIncomingMessages:[],
     connection:{syncNextMessage:async()=>{queueReads++; return radioQueue.shift();}}};
   vm.createContext(context);
-  vm.runInContext(section('function mutedChannelId(', 'function channelScope(')+section('function channelIsMuted(', 'function initials(')+section('function targetForContactPrefix(', 'function normalizeTargets(')+section('function roomAuthor(', 'function refreshNearbyFromContacts(')+section('async function syncMessages(', 'async function refreshStats('), context);
+  vm.runInContext(section('function matchesMutedChannel(', 'function initials(')+section('function targetForContactPrefix(', 'function normalizeTargets(')+section('function roomAuthor(', 'function refreshNearbyFromContacts(')+section('async function syncMessages(', 'async function refreshStats('), context);
   const channel=(idx,text)=>({channelMessage:{channelIdx:idx,text,senderTimestamp:1}});
   const direct=text=>({contactMessage:{pubKeyPrefix:new Uint8Array([10,11]),text,senderTimestamp:2}});
   radioQueue.push(channel(1,'muted'));
@@ -60,4 +60,26 @@ test('muted channels and contacts retain messages without alerts, including befo
   context.ingestWaiting(context.pendingIncomingMessages.shift());
   assert.equal(context.state.messages.length,6);
   assert.equal(alerts.length,2);
+
+  // Existing mutes must still work if the radio's channel name changes.
+  context.state.channels[0].name = '#Renamed';
+  context.ingestWaiting(channel(1,'Rover: muted after rename'));
+  assert.equal(context.state.messages.length,7);
+  assert.equal(keywords.at(-1),true);
+  assert.equal(alerts.length,2);
+  assert.equal(board.length,2);
+  assert.ok(!toasts.some(text=>text.includes('Renamed')));
+  assert.equal(context.channelIsMuted('ch:10'),false);
+
+  context.toggleChannelMute('ch:1');
+  assert.deepEqual(JSON.parse(saved.get('radio:muted-channels')),[]);
+  context.ingestWaiting(channel(1,'Rover: explicitly unmuted'));
+  assert.equal(alerts.length,3);
+  assert.equal(board.length,3);
+
+  context.toggleChannelMute('ch:1');
+  assert.deepEqual(JSON.parse(saved.get('radio:muted-channels')),['1']);
+  context.ingestWaiting(channel(1,'Rover: muted again'));
+  assert.equal(alerts.length,3);
+  assert.equal(board.length,3);
 });

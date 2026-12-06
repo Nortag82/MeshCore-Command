@@ -125,6 +125,8 @@ internal sealed partial class HfJs8View : UserControl
     {
         _store = new HfLink(Path.Combine(directory, "hflink-native.sqlite3"), stationSimulation: false);
         _settings = _store.Js8Settings();
+        _showWaterfall = _settings.ShowWaterfall;
+        _hideHeartbeats = _settings.HideHeartbeats;
         _commandContacts = _store.Js8CommandContacts();
         _contactRows = new(row => row.Station.Callsign,
             ("Callsign", row => row.Station.Callsign), ("Last heard", row => row.Station.LastHeard.ToLocalTime().ToString("g")),
@@ -156,10 +158,13 @@ internal sealed partial class HfJs8View : UserControl
         settings.Name = "hfLinkJs8Settings";
         _installJs8 = Button("Install JS8Call…", InstallJs8Async);
         _installJs8.Visible = false;
-        _waterfallToggle = Button("Hide waterfall", () =>
+        _waterfallToggle = Button(_showWaterfall ? "Hide waterfall" : "Show waterfall", () =>
         {
-            _showWaterfall = !_showWaterfall;
-            RefreshWaterfall();
+            if (SaveReceiveViewSettings(_settings with { ShowWaterfall = !_showWaterfall }))
+            {
+                _showWaterfall = _settings.ShowWaterfall;
+                RefreshWaterfall();
+            }
             return Task.CompletedTask;
         });
         _stopTx = Button("Stop TX", () => StopTransmissionAsync());
@@ -375,10 +380,16 @@ internal sealed partial class HfJs8View : UserControl
         search.Name = "hfLinkChatSearch";
         _chatSearch.TextChanged += (_, _) => MarkRowsDirty(_chat);
         var heartbeats = new CheckBox { Name = "hfLinkHideHeartbeats", Text = "Hide heartbeats", AutoSize = true,
-            Anchor = AnchorStyles.Left };
+            Anchor = AnchorStyles.Left, Checked = _hideHeartbeats };
         heartbeats.CheckedChanged += (_, _) =>
         {
-            _hideHeartbeats = heartbeats.Checked;
+            if (heartbeats.Checked == _hideHeartbeats) return;
+            if (!SaveReceiveViewSettings(_settings with { HideHeartbeats = heartbeats.Checked }))
+            {
+                heartbeats.Checked = _hideHeartbeats;
+                return;
+            }
+            _hideHeartbeats = _settings.HideHeartbeats;
             MarkRowsDirty(_chat);
             RefreshVisibleRows();
         };
@@ -554,6 +565,21 @@ internal sealed partial class HfJs8View : UserControl
             _lifetime = null;
             _connection = null;
             if (!emergency) await _modem.StopAsync();
+        }
+    }
+
+    private bool SaveReceiveViewSettings(Js8LinkSettings settings)
+    {
+        try
+        {
+            _store.SaveJs8Settings(settings);
+            _settings = settings;
+            return true;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            SetStatus($"Could not save HFLink display settings. {error.Message}");
+            return false;
         }
     }
 
@@ -1163,8 +1189,24 @@ internal sealed partial class HfJs8View : UserControl
         }
         if (_radioChecking || _sending || _activity.Text == "TX active")
         { SetStatus("Wait for the current radio operation before changing HFLink settings."); return; }
-        await StopAsync();
-        _store.SaveJs8Settings(dialog.Settings);
+        // Commit the accepted settings before waiting for the receive worker to stop.
+        try { _store.SaveJs8Settings(dialog.Settings); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            ReplyToCq = wasReplyingToCq && NativeReady && !_txHalted;
+            SetStatus($"Could not save HFLink settings. {error.Message}");
+            return;
+        }
+        Enabled = false;
+        try { await StopAsync(); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or
+            OperationCanceledException or TimeoutException or Win32Exception or Microsoft.Data.Sqlite.SqliteException)
+        {
+            SetStatus($"HFLink settings saved. Restart Command to apply them. {error.Message}");
+            return;
+        }
+        finally { if (!IsDisposed) Enabled = true; }
+        if (IsDisposed) return;
         _settings = dialog.Settings;
         MarkRowsDirty(_stats);
         ReplyToCq = dialog.ReplyToCq && !_txHalted;

@@ -79,7 +79,8 @@ internal static class Js8CallChecks
         {
             var link = new HfLink(database);
             Check(link.Js8Settings().BroadcastSchedule is null && link.Js8CommandContacts().Count == 0, "Existing profiles default to standard JS8 with repeating off");
-            link.SaveJs8Settings(new Js8LinkSettings(PublicGroup: "@GROUP/1", Relay: "G2XYZ", BroadcastSchedule: new(" on air ", 15), HeartbeatMinutes: 30));
+            link.SaveJs8Settings(new Js8LinkSettings(PublicGroup: "@GROUP/1", Relay: "G2XYZ", BroadcastSchedule: new(" on air ", 15), HeartbeatMinutes: 30,
+                ShowWaterfall: false, HideHeartbeats: true));
             link.SetJs8CommandContact("g1xyz", enabled: true);
             link.SetJs8CommandContact("g2xyz", enabled: true);
             link.SetJs8CommandContact("G2XYZ", enabled: false);
@@ -115,7 +116,8 @@ internal static class Js8CallChecks
                 "HFLink message tabs filter by format and preserve newest-first ordering");
             Check(reopened.Js8CommandContacts().SetEquals(["G1XYZ"]) &&
                 reopened.Js8Settings().BroadcastSchedule == new Js8BroadcastSchedule("ON AIR", 15) &&
-                reopened.Js8Settings().HeartbeatMinutes == 30,
+                reopened.Js8Settings().HeartbeatMinutes == 30 &&
+                !reopened.Js8Settings().ShowWaterfall && reopened.Js8Settings().HideHeartbeats,
                 "Command contact flags and repeat settings persist");
             Check(reopened.Js8Settings().Relay == "G2XYZ" && reopened.HeardStations(false).Single() is { Callsign: "G1XYZ", Grid: "IO91" } &&
                 reopened.LoadJs8BandActivity(250).Single() == (band with { Bits = 1, Speed = 1 }) && reopened.LoadJs8Drafts().Broadcast == "DRAFT PUBLIC" &&

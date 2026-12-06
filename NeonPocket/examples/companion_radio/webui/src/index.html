@@ -360,6 +360,15 @@ SOFTWARE.
     </main>
   </div>
 
+  <dialog class="network-dialog" id="channel-path-dialog" aria-labelledby="channel-path-title">
+    <form method="dialog">
+      <h2 id="channel-path-title">Channel message path</h2>
+      <p id="channel-path-summary" aria-live="polite"></p>
+      <ol id="channel-path-hops"></ol>
+      <button class="secondary-button" autofocus>Close</button>
+    </form>
+  </dialog>
+
   <dialog class="network-dialog channel-share-dialog" id="channel-share-dialog" aria-labelledby="channel-share-title">
     <form method="dialog">
       <h2 id="channel-share-title">Share channel</h2>

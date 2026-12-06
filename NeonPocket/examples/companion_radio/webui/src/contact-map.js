@@ -1,15 +1,7 @@
 import L from 'leaflet';
 
-// Companion push 0x88 contains the received wire packet. Reject truncated paths.
-export function parseObservedPacket(raw) {
- if (!(raw instanceof Uint8Array) || raw.length < 2) return null;
- const header=raw[0],route=header&3,offset=(route===0||route===3)?5:1;
- if(raw.length<=offset) return null;
- const packed=raw[offset],size=(packed>>6)+1,count=packed&63,end=offset+1+size*count;
- if(size>3||size*count>64||end>=raw.length) return null;
- const hashes=[];for(let i=0;i<count;i++)hashes.push(raw.slice(offset+1+i*size,offset+1+(i+1)*size));
- return {route,flood:route===0||route===1,type:(header>>2)&15,hashes};
-}
+import {parseObservedPacket} from './packet-path.js';
+
 export function createContactMap({state,hex,saveOwnLocation}) {
  const $=id=>document.getElementById(id), names=['Request','Response','Direct message','Acknowledgement','Advert','Channel message','Channel data','Anonymous request','Path','Trace','Multipart','Discovery'];
  let map,nodes,paths,packets=[],nextId=0,selectedId=null,queued=false,fitted=false,pulseTimer=null,picking=false,pendingLocation=null,savingLocation=false;
@@ -22,7 +14,7 @@ export function createContactMap({state,hex,saveOwnLocation}) {
  $('my-location-save').onclick=async()=>{if(!pendingLocation||savingLocation)return;const chosen=[...pendingLocation];savingLocation=true;let failure='';updateLocationControls();$('my-location-status').textContent='Saving and checking radio location…';try{await saveOwnLocation(...chosen);pendingLocation=null;picking=false;$('my-location-status').textContent='Location saved and confirmed on the radio. Adverts include it only if the radio shares its location.';render()}catch(error){failure=error?.message||'Location could not be confirmed.'}finally{savingLocation=false;updateLocationControls();if(failure)$('my-location-status').textContent=failure}};
  function visible(){init();render();setTimeout(()=>map.invalidateSize(),100)}
  function schedule(){if(queued||state.view!=='contactmap')return;queued=true;setTimeout(()=>{queued=false;if(state.view==='contactmap')render()},100)}
- function ingest(sample){const packet=parseObservedPacket(sample?.raw);if(!packet)return;packets.unshift({id:++nextId,packet,time:Date.now(),snr:sample.lastSnr,rssi:sample.lastRssi});if(packets.length>100)packets.length=100;if($('map-follow').checked)selectedId=packets[0].id;else if(!packets.some(p=>p.id===selectedId))selectedId=null;if(pulseTimer)clearTimeout(pulseTimer);pulseTimer=setTimeout(()=>{pulseTimer=null;schedule()},8000);schedule()}
+ function ingest(sample,packet=parseObservedPacket(sample?.raw)){if(!packet)return;packets.unshift({id:++nextId,packet,time:Date.now(),snr:sample.lastSnr,rssi:sample.lastRssi});if(packets.length>100)packets.length=100;if($('map-follow').checked)selectedId=packets[0].id;else if(!packets.some(p=>p.id===selectedId))selectedId=null;if(pulseTimer)clearTimeout(pulseTimer);pulseTimer=setTimeout(()=>{pulseTimer=null;schedule()},8000);schedule()}
  function render(){if(!map)return;nodes.clearLayers();paths.clearLayers();const liveStatus=$('packet-live-status');liveStatus.textContent=state.connected?'● Live · listening for received packets':'○ Radio disconnected · packet display paused';liveStatus.classList.toggle('online',!!state.connected);const query=$('map-contact-search').value.trim().toLowerCase();let count=0,missing=0,coords=[];
   for(const c of state.contacts){const pos=location(c);if(!pos){missing++;continue}if(query&&!`${c.advName||''} ${hex(c.publicKey)}`.toLowerCase().includes(query))continue;count++;coords.push(pos);const role=({1:'Contact',2:'Repeater',3:'Room',4:'Sensor'})[c.type]||'Node';L.circleMarker(pos,{radius:7,color:'#10212d',weight:2,fillColor:c.type===2?'#ffb52e':'#38d695',fillOpacity:1}).addTo(nodes).bindTooltip(label(`${c.advName||'Unnamed'} · ${role}`));}
   if(pendingLocation)L.circleMarker(pendingLocation,{radius:11,color:'#16232a',weight:3,fillColor:'#ffc341',fillOpacity:.9}).addTo(nodes).bindTooltip(label('New radio location (not saved)'),{permanent:true});

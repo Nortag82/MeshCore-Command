@@ -36,4 +36,4 @@ On the destination PC, open the same Settings dialog, disconnect any boards and 
 
 The app, installer and bundled firmware are unsigned. Further testing is needed for hardware combinations, flashing, full feature parity and migration. Secure Coms has not been independently audited and does not provide forward secrecy. A radio acknowledgement does not prove an app decrypted or read a message. A shared waypoint's line is straight-line guidance, not a route that accounts for access or terrain.
 
-In **Messages**, select a channel or direct conversation and use **Mute channel** or **Mute contact** to stop its message popups. Muted messages remain in your history. Muting a contact also suppresses Secure Coms message popups from that contact; use the same button to unmute.
+In **Messages**, select a channel or direct conversation and use **Mute channel** or **Mute contact** to stop its message popups. Muted messages remain in your history. A channel mute applies to that radio’s channel slot and stays in effect after a rename until you unmute it. Muting a contact also suppresses Secure Coms message popups from that contact; use the same button to unmute.

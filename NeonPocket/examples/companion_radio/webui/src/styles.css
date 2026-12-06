@@ -188,6 +188,10 @@ main { grid-column: 2; width: min(100%, 1320px); margin: 0 auto; padding: 24px c
 .bubble.out { align-self: flex-end; border-color: rgba(68, 240, 138, .2); border-radius: 17px 17px 5px 17px; background: rgba(25, 67, 44, .65); }
 .bubble p { margin: 0; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; white-space: pre-wrap; }
 .bubble small { color: var(--muted); font-size: 10px; }
+.message-view-path { align-self: flex-start; padding: 2px 0; color: #8cdbff; border: 0; background: transparent; font-size: 11px; cursor: pointer; text-decoration: underline; }
+#channel-path-dialog h2, #channel-path-dialog p, #channel-path-dialog ol { margin: 0; }
+#channel-path-hops:empty { display: none; }
+#channel-path-hops li { padding: 3px 0; overflow-wrap: anywhere; }
 .bubble.out small { text-align: right; }.bubble.failed small { color: var(--red); }
 .composer { padding: 13px 16px max(14px, env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: rgba(7, 9, 12, .7); }
 .composer select { width: 100%; height: 44px; margin-bottom: 7px; padding: 0 10px; border: 0; border-radius: 11px; color: var(--muted); background: #11161d; font-size: 12px; }
