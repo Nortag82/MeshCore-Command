@@ -32,7 +32,7 @@ internal sealed partial class HfJs8View
     }
 
     private bool NativeReady => _nativeRx is { IsCompleted: false } && _callsign.Length > 0;
-    private bool CanSendNative => NativeReady && !_txHalted && !_sending && _nativeTx is null &&
+    private bool CanSendNative => NativeReady && !_txHalted && !_radioChecking && !_sending && _nativeTx is null &&
         _lab?.IsTransmitting != true && Js8LabTransmitter.SupportsPtt(_settings.Station);
 
     private void StartNativeModem()
@@ -51,16 +51,19 @@ internal sealed partial class HfJs8View
         _nativeRxStop?.Dispose();
         _nativeRxStop = new CancellationTokenSource();
         _nativeMessages.Clear();
-        _receiveStatistics.Reset(station.Speed);
+        _receiveStatistics.Reset(station.Speed, station.MultiDecode);
         _nativeRx = RunNativeReceiveAsync(executable, station, _nativeRxStop.Token);
     }
 
     private async Task RunNativeReceiveAsync(string executable, Js8StationSettings station, CancellationToken stop)
     {
+        int[] speeds = Js8LiveReceiver.ReceiveModes(station);
         var status = new Progress<string>(message =>
         {
             if (stop.IsCancellationRequested || IsDisposed) return;
             _callsign = station.Callsign;
+            if (message.StartsWith("Receiving from ", StringComparison.Ordinal))
+                FastCommandListening = speeds.Contains(FastCommandSpeed);
             if (!_txHalted && _nativeTx is null && _lab?.IsTransmitting != true)
             {
                 _activity.Text = "RX";
@@ -71,16 +74,16 @@ internal sealed partial class HfJs8View
         var decoded = new Progress<Js8LiveResult>(batch =>
         {
             if (stop.IsCancellationRequested || IsDisposed || _nativeTx is not null || _lab?.IsTransmitting == true) return;
-            try { ReceiveNative(batch, station.Speed); }
+            try { ReceiveNative(batch, batch.Mode); }
             catch (Microsoft.Data.Sqlite.SqliteException error) { SetStatus(error.Message); }
         });
         var level = new Progress<double>(peak =>
         {
-            if (stop.IsCancellationRequested || IsDisposed || _leaving || !_showWaterfall) return;
-            ShowRxPeak(_nativeTx is null && _lab?.IsTransmitting != true ? peak : null);
+            if (stop.IsCancellationRequested || IsDisposed || _leaving) return;
+            bool receiving = _nativeTx is null && _lab?.IsTransmitting != true;
+            if (receiving) _recentAudio = (peak, Environment.TickCount64);
+            if (_showWaterfall) ShowRxPeak(receiving ? peak : null);
         });
-        using var fastStop = CancellationTokenSource.CreateLinkedTokenSource(stop);
-        Task fastRx = Task.CompletedTask;
         try
         {
             if (station.CatRadio is Js8CatRadio.IcomIc7610 or Js8CatRadio.Hamlib)
@@ -102,10 +105,8 @@ internal sealed partial class HfJs8View
                 stop.ThrowIfCancellationRequested();
                 _catRxUnconfirmed = false;
             }
-            if (station.AutoCommandSpeed && station.Speed == NormalCommandSpeed)
-                fastRx = ReceiveFastCommandsAsync(executable, station, fastStop.Token);
             await Task.Run(() => Js8LiveReceiver.RunAsync(executable, station.Input, station.Speed, station.Offset,
-                status, level, decoded, stop, useClean: true, selection: station.ReceiveChannel), stop);
+                status, level, decoded, stop, useClean: true, selection: station.ReceiveChannel, receiveModes: speeds), stop);
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
         catch (Exception error) when (error is IOException or InvalidDataException or InvalidOperationException or ArgumentException or
@@ -115,8 +116,8 @@ internal sealed partial class HfJs8View
         }
         finally
         {
-            await fastStop.CancelAsync();
-            await fastRx;
+            FastCommandListening = false;
+            _recentAudio = null;
             _callsign = "";
             ReplyToCq = false;
             _activity.Text = "";
@@ -125,37 +126,6 @@ internal sealed partial class HfJs8View
             ClearCommandLinks();
             StopSchedules();
             if (!IsDisposed && !Disposing && IsHandleCreated) BeginInvoke(() => SetActions());
-        }
-    }
-
-    private async Task ReceiveFastCommandsAsync(string executable, Js8StationSettings station, CancellationToken stop)
-    {
-        var status = new Progress<string>(message =>
-        {
-            if (!stop.IsCancellationRequested && message.StartsWith("Receiving from ", StringComparison.Ordinal))
-                FastCommandListening = true;
-        });
-        var decoded = new Progress<Js8LiveResult>(batch =>
-        {
-            if (stop.IsCancellationRequested || IsDisposed || !NativeReady || _nativeTx is not null || _lab?.IsTransmitting == true) return;
-            try { ReceiveNative(batch, FastCommandSpeed); }
-            catch (Microsoft.Data.Sqlite.SqliteException error) { SetStatus(error.Message); }
-        });
-        try
-        {
-            await Task.Run(() => Js8LiveReceiver.RunAsync(executable, station.Input, FastCommandSpeed, station.Offset,
-                status, new Progress<double>(), decoded, stop, useClean: true, selection: station.ReceiveChannel), stop);
-        }
-        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
-        catch (Exception error) when (error is IOException or InvalidOperationException or ArgumentException or
-            UnauthorizedAccessException or TimeoutException or Win32Exception or System.Runtime.InteropServices.COMException or JsonException)
-        {
-            SetStatus($"Fast receive unavailable. Normal remains active. {error.Message}");
-        }
-        finally
-        {
-            FastCommandListening = false;
-            if (!IsDisposed && !Disposing) SetActions();
         }
     }
 
@@ -229,7 +199,8 @@ internal sealed partial class HfJs8View
             await using (var modem = await Js8PhyClient.OpenAsync(executable, stop, useClean: true))
                 frames = await modem.EncodeMessageAsync(wav, station.Speed, station.Offset, station.Callsign, station.Grid, command, stop);
             _activity.Text = "TX active";
-            await Js8LabTransmitter.PlayAsync(station, wav, station.Speed, frames, SetStatus, stop);
+            _catReceive.Visible = false;
+            await Js8LabTransmitter.PlayAsync(station, wav, station.Speed, frames, SetStatus, stop, ReportTransmitPhase);
         }
         catch (HfCatReleaseException error)
         {
@@ -254,16 +225,17 @@ internal sealed partial class HfJs8View
     internal void ReceiveNative(Js8LiveResult batch, int mode)
     {
         var period = TimeSpan.FromSeconds(new Js8ReceiveSlots(mode).PeriodSeconds);
-        bool secondary = mode != _settings.Station!.Speed;
+        if (_settings.Station is not { } station) return;
+        bool commandOnly = !station.MultiDecode && mode != station.Speed;
         _nativeMessages.RemoveAll(message => message.Mode == mode && batch.Start - message.Slot > period);
-        int dial = _settings.Station!.DialHz;
+        int dial = station.DialHz;
         bool chatChanged = false;
         var frames = batch.Frames.Where(frame => !frame.LowConfidence).ToArray();
-        if (!secondary) _receiveStatistics.Observe(batch.Start + period, frames);
+        if (!commandOnly) _receiveStatistics.Observe(batch.Start + period, frames);
         foreach (var frame in frames)
         {
             int offset = (int)Math.Round(frame.OffsetHz);
-            if (!secondary && Js8CallClient.TryCall(frame.From, out string heard) && heard != _callsign)
+            if (!commandOnly && Js8CallClient.TryCall(frame.From, out string heard) && heard != _callsign)
             {
                 var grid = Regex.Match(frame.Text, @"\bHEARTBEAT\s+([A-R]{2}\d{2})\b").Groups[1].Value;
                 _snr[heard] = frame.Snr;
@@ -271,7 +243,7 @@ internal sealed partial class HfJs8View
                 MarkRowsDirty(_contacts);
             }
             if (frame.Text.Length == 0) continue;
-            if (!secondary) chatChanged |= _store.SaveJs8BandDecode(new(batch.Start, dial, offset, frame.Snr, frame.Text, frame.Type, mode));
+            if (!commandOnly) chatChanged |= _store.SaveJs8BandDecode(new(batch.Start, dial, offset, frame.Snr, frame.Text, frame.Type, mode));
             if ((frame.Type & 1) != 0 && frame.From.Length != 0)
             {
                 _nativeMessages.RemoveAll(message => message.Mode == mode && Math.Abs(message.Offset - offset) <= 8);
@@ -290,18 +262,18 @@ internal sealed partial class HfJs8View
                 Math.Abs(message.Offset - offset) <= 8).Take(2).ToArray();
             if (completed.Length != 1) continue;
             _nativeMessages.Remove(completed[0]);
-            ReceiveNativeMessage(completed[0].Text.ToString(), batch.Start + period, dial, offset, frame.Snr, mode, secondary);
+            ReceiveNativeMessage(completed[0].Text.ToString(), batch.Start + period, dial, offset, frame.Snr, mode, commandOnly);
         }
         if (chatChanged) MarkRowsDirty(_chat);
     }
 
-    private void ReceiveNativeMessage(string raw, DateTimeOffset time, int dial, int offset, int snr, int mode, bool secondary)
+    private void ReceiveNativeMessage(string raw, DateTimeOffset time, int dial, int offset, int snr, int mode, bool commandOnly)
     {
         var match = Regex.Match(raw, @"^([A-Z0-9/]+):\s*([@A-Z0-9/]+)(?:\s(.*))?$");
         if (!match.Success) return;
         string from = match.Groups[1].Value, to = match.Groups[2].Value;
         string body = match.Groups[3].Value.Trim(), command = "";
-        if (!secondary && to == "@ALLCALL" && GeneralCq.IsMatch(body)) TryReplyToCq(from, offset, snr);
+        if (!commandOnly && to == "@ALLCALL" && GeneralCq.IsMatch(body)) TryReplyToCq(from, offset, snr, mode);
         if (body == "ACK") { command = "ACK"; body = ""; }
         else if (body.StartsWith("MSG ", StringComparison.Ordinal))
         {
@@ -313,24 +285,24 @@ internal sealed partial class HfJs8View
         }
         else if (Js8CallClient.IsHeartbeatAnnouncement(to, body))
         {
-            if (!secondary) QueueHeartbeatRetry(from, dial);
+            if (!commandOnly) QueueHeartbeatRetry(from, dial);
             return;
         }
         else if (body.StartsWith("HEARTBEAT", StringComparison.Ordinal)) return;
         else if (body.StartsWith("YES ", StringComparison.Ordinal)) { command = "YES"; body = body[4..]; }
         else if (body == "NO") { command = "NO"; body = ""; }
-        if (secondary)
+        if (commandOnly)
         {
-            HandleCommandDelivery(new(from, to, body, command, time, snr), dial, offset, mode);
+            HandleCommandDelivery(new(from, to, body, command, time, snr, mode), dial, offset, mode);
             return;
         }
         string envelope = string.Join(" ", new[] { to, command, body }.Where(value => value.Length > 0));
         var fields = JsonSerializer.SerializeToElement(new { FROM = from, TO = to, CMD = command, TEXT = envelope,
-            UTC = time.ToUnixTimeMilliseconds(), DIAL = dial, OFFSET = offset, SNR = snr });
+            UTC = time.ToUnixTimeMilliseconds(), DIAL = dial, OFFSET = offset, SNR = snr, SPEED = mode });
         HandleApiMessage(new("RX.DIRECTED", $"{from}: {envelope} ♢", fields), acknowledgeNative: true);
     }
 
-    private void TryReplyToCq(string from, int offset, int snr)
+    private void TryReplyToCq(string from, int offset, int snr, int mode)
     {
         var now = DateTimeOffset.UtcNow;
         if (!ReplyToCq || _settings.Station is not { } station || now < _nextCqReply ||
@@ -342,7 +314,7 @@ internal sealed partial class HfJs8View
             _recentCqReplies.Remove(old.Key);
         if (_recentCqReplies.ContainsKey(call)) return;
 
-        if (!QueueNativeReply(Js8CallClient.ComposeCqReply(call, snr, station), station, offset, cqRecipient: call)) return;
+        if (!QueueNativeReply(Js8CallClient.ComposeCqReply(call, snr, station), station with { Speed = mode }, offset, cqRecipient: call)) return;
         _nextCqReply = now.AddMinutes(1);
         _recentCqReplies[call] = now.AddMinutes(10);
         SetStatus($"CQ reply queued for {call}.");
@@ -420,7 +392,7 @@ internal sealed partial class HfJs8View
             (pending.Expires <= DateTimeOffset.UtcNow ||
              _settings.Station is not { } station ||
              (pending.CqRecipient is not null ? !ReplyToCq : !station.AutoReply) ||
-             pending.Dial != station.DialHz || !CanReceiveCommandSpeed(station, pending.Speed) || pending.To != station.Callsign))
+             pending.Dial != station.DialHz || !(station.MultiDecode || CanReceiveCommandSpeed(station, pending.Speed)) || pending.To != station.Callsign))
             _nativeAcknowledgements.Dequeue();
         if (!_nativeAcknowledgements.TryPeek(out var acknowledgement))
         {
@@ -441,7 +413,7 @@ internal sealed partial class HfJs8View
             if (cqRecipient is not null)
             {
                 string body = command[cqRecipient.Length..].TrimStart();
-                await SubmitNativeMessageAsync(command, cqRecipient, body, HfMessageFormat.Js8CqReply, txOffset: replyOffset);
+                await SubmitNativeMessageAsync(command, cqRecipient, body, HfMessageFormat.Js8CqReply, txOffset: replyOffset, commandSpeed: replySpeed);
             }
             else
             {

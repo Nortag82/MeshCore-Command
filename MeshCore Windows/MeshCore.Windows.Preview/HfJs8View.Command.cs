@@ -45,7 +45,7 @@ internal sealed partial class HfJs8View
             SetStatus($"Waiting for {peer} to confirm Command support. Standard JS8 is available.");
             return;
         }
-        var probe = new CommandProbe(HfCommandDelivery.NewId(), now.AddMinutes(6));
+        var probe = new CommandProbe(HfCommandParts.ProbeId(), now.AddMinutes(6));
         string command = HfCommandDelivery.Compose(peer, "CHECK", probe.Id);
         if (!ConfirmTransmission(command, note: current.AutoCommandSpeed && current.Speed == NormalCommandSpeed
             ? "HFLink may also transmit one Fast probe after the Normal link is verified." : null) ||
@@ -67,17 +67,21 @@ internal sealed partial class HfJs8View
     internal bool HandleCommandDelivery(Js8Received received, int dial, int offset, int? receivedSpeed = null)
     {
         if (received.To != _callsign || received.From == _callsign ||
-            _settings.Station is not { } station || HfCommandDelivery.Parse(received) is not { } packet)
-            return false;
+            _settings.Station is not { } station) return false;
+        if (HfCommandParts.Parse(received) is { } part)
+            return HandleCommandPart(received, dial, offset, receivedSpeed ?? station.Speed, station, part);
+        if (HfCommandDelivery.Parse(received) is not { } packet) return false;
 
         int speed = receivedSpeed ?? station.Speed;
         if (!CanReceiveCommandSpeed(station, speed)) return true;
 
         if (packet.Kind == "RECEIVED")
         {
-            if (_store.AcknowledgeJs8Delivery(received, dial, packet.Id) is not null)
+            if (_store.AcknowledgeJs8Delivery(received, dial, packet.Id, receiptSpeed: speed) is not null)
             {
-                MarkRowsDirty(_inbox);
+                if (_partQuery is { } query && query.Peer == received.From && query.Dial == dial && query.Id == packet.Id)
+                    query.Reply.TrySetResult(-1);
+                MarkRowsDirty(_inbox, _contacts);
                 SetStatus($"Sent and Received · Command receipt from {received.From}");
                 return true;
             }
@@ -92,13 +96,21 @@ internal sealed partial class HfJs8View
         {
             case "CHECK" when station.AutoReply && !_txHalted &&
                 (!secondaryFast || _commandInboundPeers.TryGetValue(normalLink, out var normalExpires) && normalExpires > now):
-                if (QueueNativeReply(HfCommandDelivery.Compose(received.From, "READY", packet.Id), station with { Speed = speed }, offset))
+                bool partsRequested = HfCommandParts.Requested(packet.Id);
+                string reply = partsRequested ? HfCommandParts.Confirm(packet.Id) : packet.Id;
+                if (QueueNativeReply(HfCommandDelivery.Compose(received.From, "READY", reply), station with { Speed = speed }, offset))
+                {
                     _commandInboundPeers[link] = now.AddMinutes(30);
+                    if (partsRequested) _partsInbound[link] = now.AddMinutes(30);
+                }
                 break;
             case "READY" when _commandProbes.TryGetValue(link, out var probe) &&
-                probe.Expires > now && probe.Id == packet.Id:
+                probe.Expires > now && (probe.Id == packet.Id ||
+                    HfCommandParts.Requested(probe.Id) && HfCommandParts.Confirm(probe.Id) == packet.Id):
                 _commandProbes.Remove(link);
                 _commandPeers[link] = now.AddMinutes(20);
+                if (probe.Id != packet.Id) _partsPeers[link] = now.AddMinutes(20);
+                else _partsPeers.Remove(link);
                 SetStatus($"Command link verified with {received.From} in {HfJs8SettingsDialog.SpeedName(speed)}.");
                 SetActions();
                 if (speed == NormalCommandSpeed && CanReceiveCommandSpeed(station, FastCommandSpeed) && FastCommandListening)
@@ -121,7 +133,7 @@ internal sealed partial class HfJs8View
         if (!CanSendNative || _settingsDialogOpen || CommandPeerReady(link) || _commandProbes.ContainsKey(link) ||
             _nativeRxStop is not { } receiver) return;
 
-        string id = HfCommandDelivery.NewId();
+        string id = HfCommandParts.ProbeId();
         var probe = new CommandProbe(id, DateTimeOffset.UtcNow.AddMinutes(3));
         _commandProbes[link] = probe;
         SetActions();
@@ -161,5 +173,7 @@ internal sealed partial class HfJs8View
         _commandProbes.Clear();
         _commandPeers.Clear();
         _commandInboundPeers.Clear();
+        _partsPeers.Clear();
+        _partsInbound.Clear();
     }
 }

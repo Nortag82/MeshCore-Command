@@ -6,11 +6,14 @@ using NAudio.Wave.SampleProviders;
 
 namespace MeshCore.Windows.Preview;
 
+internal enum Js8TransmitPhase { Waiting, OnAir, CatReceive }
+
 internal sealed class Js8PttLease(Action<bool> setLine, Action closePort)
 {
     private readonly object _gate = new();
     private bool _asserted;
     private bool _released;
+    internal bool ReleasedSuccessfully { get; private set; }
     internal HfCatReleaseException? UnconfirmedReceive { get; private set; }
 
     internal void Assert(CancellationToken stop)
@@ -30,7 +33,7 @@ internal sealed class Js8PttLease(Action<bool> setLine, Action closePort)
         {
             _released = true;
             if (!_asserted) return;
-            try { setLine(false); }
+            try { setLine(false); ReleasedSuccessfully = true; }
             catch (HfCatReleaseException error) { UnconfirmedReceive = error; }
             catch (Exception error) when (error is IOException or InvalidOperationException or UnauthorizedAccessException)
             {
@@ -57,7 +60,7 @@ internal static class Js8LabTransmitter
         station is { Ptt: "CAT", CatRadio: Js8CatRadio.IcomIc7610 or Js8CatRadio.Hamlib };
 
     internal static async Task PlayAsync(Js8StationSettings station, string wav, int mode, int frames,
-        Action<string> report, CancellationToken stop)
+        Action<string> report, CancellationToken stop, Action<Js8TransmitPhase>? phase = null)
     {
         if (!SupportsPtt(station)) throw new InvalidOperationException("Choose VOX, RTS, DTR or a supported radio with CAT PTT in HFLink Settings.");
         int periodSeconds = new Js8ReceiveSlots(mode).PeriodSeconds;
@@ -90,6 +93,7 @@ internal static class Js8LabTransmitter
         long eligible = DateTimeOffset.UtcNow.Add(lead).AddMilliseconds(250).ToUnixTimeMilliseconds();
         long period = periodSeconds * 1000L;
         var start = DateTimeOffset.FromUnixTimeMilliseconds((eligible / period + 1) * period);
+        phase?.Invoke(Js8TransmitPhase.Waiting);
         report($"Waiting for the {start:HH:mm:ss} UTC slot · {frames} frame(s).");
         await WaitUntilAsync(start - lead, stop);
         using var cutoff = CancellationTokenSource.CreateLinkedTokenSource(stop);
@@ -114,6 +118,7 @@ internal static class Js8LabTransmitter
                 throw new InvalidOperationException("Windows missed the transmit slot. Try sending again.");
             report($"Transmitting {frames} frame(s) · {periodSeconds} s slots.");
             output.Play();
+            phase?.Invoke(Js8TransmitPhase.OnAir);
             await finished.Task.WaitAsync(cutoff.Token);
         }
         catch (OperationCanceledException) when (!stop.IsCancellationRequested && cutoff.IsCancellationRequested)
@@ -126,6 +131,7 @@ internal static class Js8LabTransmitter
             {
                 await Task.Run(ptt.Release);
                 if (ptt.UnconfirmedReceive is { } error) throw error;
+                if (station.Ptt == "CAT" && ptt.ReleasedSuccessfully) phase?.Invoke(Js8TransmitPhase.CatReceive);
             }
             finally { output.Stop(); }
         }

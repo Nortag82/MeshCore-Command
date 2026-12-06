@@ -1173,7 +1173,7 @@ internal sealed class PreviewWindow : Form
                 fixture.SaveStation(new HfStation("M0ABC"));
                 const string device = "{0.0.0.00000000}.{01234567-89AB-CDEF-0123-456789ABCDEF}";
                 fixture.SaveJs8Settings(new(Station: new("M0ABC", "IO91", device, device, "VOX", "", .2m, 0, 1500, true,
-                    AutoCommandSpeed: true)));
+                    AutoCommandSpeed: true, MultiDecode: true)));
                 fixture.Queue("G1XYZ", "Example message from the local operator");
             }
             var map = _server is not null && _web.CoreWebView2 is { } core
@@ -1618,6 +1618,24 @@ internal sealed class PreviewWindow : Form
         bool commandReceipt = requiresNormalLinkFirst && view.PendingNativeAcknowledgements == 5 &&
             fixture.Js8InboxMessages().SingleOrDefault(row => row.Js8DeliveryId == enhancedId) is
                 { From: "G4XYZ", Text: "CONFIRMED TEXT", Unread: true };
+        const string partsId = "F33A900156BC";
+        const string partsBody = "PLEASE CHECK BOTH RADIOS AND CONFIRM RECEIPT.";
+        var parts = HfCommandParts.Split(partsBody);
+        string hash = HfCommandParts.Checksum(partsBody);
+        void Part(int index)
+        {
+            string wire = HfCommandParts.Compose("M0ABC", new("PART", partsId, hash, parts.Length, index, parts[index]));
+            CommandPacket(wire["M0ABC MSG ".Length..], slot.AddMinutes(5), speed: 1);
+        }
+        Part(0);
+        bool partsTransferred = fixture.Js8InboxMessages().All(message => message.Js8DeliveryId != partsId);
+        CommandPacket("HFLC1 CHECK F2C101ABC123", slot.AddMinutes(5), speed: 1);
+        Part(2);
+        Part(1);
+        partsTransferred &= fixture.Js8InboxMessages().All(message => message.Js8DeliveryId != partsId);
+        Part(0);
+        Part(2);
+        partsTransferred &= fixture.Js8InboxMessages().SingleOrDefault(message => message.Js8DeliveryId == partsId)?.Text == partsBody;
         bool cqReply = CheckCqReply();
         fixture.HearJs8Stations([new("G1XYZ", DateTimeOffset.UtcNow.AddMinutes(10), HfMessageFormat.Js8Direct, false, "IO75")]);
         if (view.Controls.Find("hfLinkJs8Tabs", true).SingleOrDefault() is not TabControl tabs) return false;
@@ -1654,6 +1672,10 @@ internal sealed class PreviewWindow : Form
             clear.PerformClick();
             stats &= grid.RowCount == 2 && !clear.Visible;
         }
+        view.ReceiveNative(new(slot.AddMinutes(12), [
+            new("slow", 3, 1450, -13, 0, "G8XYZ: M0ABC MSG HELLO 80 M TEST OU-", "G8XYZ", "M0ABC")]), 4);
+        bool savedDecodeSpeed = fixture.Js8InboxMessages().Any(message =>
+            message.Incoming && message.From == "G8XYZ" && message.Js8DecodeSpeed == 4);
         await fixture.SubmitJs8Async("M0ABC", "G2XYZ", "CHECK AT RELAY", HfMessageFormat.Js8Relay, () => Task.CompletedTask);
         await fixture.SubmitJs8Async("M0ABC", "G2XYZ", "TU 4 CQ SNR -12 GRID IO91 FT-450 DIPOLE",
             HfMessageFormat.Js8CqReply, () => Task.CompletedTask, dialHz: 14_078_000);
@@ -1671,7 +1693,7 @@ internal sealed class PreviewWindow : Form
         bool outgoingHistory = replyInChat && relayInChat && cqInChat && !deleteBroadcast.Enabled;
         await ReturnToRadioAsync();
         return outgoingHistory && stats && cqReply && delivered && decodedNative && partialDidNotAck && acknowledgedWhileUnread && invalidDidNotAck &&
-            requiresLinkCheck && commandReceipt && statisticsMatch;
+            requiresLinkCheck && commandReceipt && partsTransferred && statisticsMatch && savedDecodeSpeed;
     }
 
     private bool CheckCqReply()
@@ -1760,6 +1782,10 @@ internal sealed class PreviewWindow : Form
         if (ReferenceEquals(list.CurrentCell, target.Cells[0]))
             list.CurrentCell = list.Rows.Cast<DataGridViewRow>().First(row => row != target).Cells[0];
         list.CurrentCell = target.Cells[0];
+        if (view.Controls.Find("hfLinkContactHistory", true).SingleOrDefault() is not Label history ||
+            !history.Text.StartsWith("G1XYZ · Heard", StringComparison.Ordinal) ||
+            !history.Text.Contains("Last receipt speed", StringComparison.Ordinal) ||
+            view.Controls.Find("hfLinkCheckRadio", true).SingleOrDefault() is not Button) return false;
         if (!await WaitForAsync("document.querySelectorAll('.hf-contact-marker').length===3 && document.getElementById('position')?.textContent.includes('G1XYZ · IO86 · Scotland') && document.querySelector('.leaflet-tooltip')?.textContent.includes('G1XYZ')"))
             return false;
 
@@ -1783,6 +1809,7 @@ internal sealed class PreviewWindow : Form
         if (!await WaitForAsync("document.getElementById('basemap-toggle').textContent==='Online map' && document.getElementById('status').textContent==='Offline world map' && !document.querySelector('img[src^=\"https://tile.openstreetmap.org/\"]')")) return false;
 
         list.CurrentCell = australian.Cells[0];
+        if (!history.Text.StartsWith("VK2ABC · Heard", StringComparison.Ordinal)) return false;
         if (!await WaitForAsync("document.getElementById('position')?.textContent.includes('VK2ABC · QF46 · Australia')")) return false;
         list.CurrentCell = list.Rows.Cast<DataGridViewRow>().Single(row => (string?)row.Cells[0].Value == "G3XYZ").Cells[0];
         if (!await WaitForAsync("document.getElementById('position')?.textContent.includes('G3XYZ · no Maidenhead locator')")) return false;

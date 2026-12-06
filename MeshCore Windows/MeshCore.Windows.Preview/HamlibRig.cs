@@ -86,9 +86,16 @@ internal sealed class HamlibRig : IDisposable
 
     private void RequireDial(int dialHz)
     {
-        string frequency = Value("f", "Frequency");
-        if (!decimal.TryParse(frequency, NumberStyles.Number, CultureInfo.InvariantCulture, out decimal hz) || hz != dialHz)
+        if (ReadDialHz() != dialHz)
             throw new IOException("Radio dial readback did not match HFLink. Re-select the band in HFLink Settings.");
+    }
+
+    internal decimal ReadDialHz()
+    {
+        string frequency = Value("f", "Frequency");
+        if (!decimal.TryParse(frequency, NumberStyles.Number, CultureInfo.InvariantCulture, out decimal hz))
+            throw new IOException("Hamlib returned an invalid frequency.");
+        return hz;
     }
 
     internal void SetPtt(bool asserted)

@@ -39,7 +39,7 @@ public enum HfReceiveChannel { Mix, Left, Right }
 public sealed record Js8StationSettings(string Callsign, string Grid, string Input, string Output, string Ptt,
     string SerialPort, decimal TxDelay, int Speed, int Offset, bool AutoReply,
     int DialHz = 14_078_000, string CatPort = "", int CatBaud = 4800, int TxAudioAttenuationDb = 0, string Info = "",
-    Js8CatRadio CatRadio = Js8CatRadio.YaesuFt450, int CiVAddress = 0x98, HfReceiveChannel ReceiveChannel = HfReceiveChannel.Mix, int HamlibModel = 0, bool AutoCommandSpeed = false)
+    Js8CatRadio CatRadio = Js8CatRadio.YaesuFt450, int CiVAddress = 0x98, HfReceiveChannel ReceiveChannel = HfReceiveChannel.Mix, int HamlibModel = 0, bool AutoCommandSpeed = false, bool MultiDecode = false)
 {
     public const int InfoLimit = 24;
 
@@ -83,7 +83,7 @@ public sealed record Js8StationSettings(string Callsign, string Grid, string Inp
 }
 
 public readonly record struct Js8ApiMessage(string Type, string Value, JsonElement Params);
-public sealed record Js8Received(string From, string To, string Text, string Command, DateTimeOffset Time, int? Snr);
+public sealed record Js8Received(string From, string To, string Text, string Command, DateTimeOffset Time, int? Snr, int? Speed = null);
 
 public sealed class Js8CallClient : IDisposable
 {
@@ -199,7 +199,7 @@ public sealed class Js8CallClient : IDisposable
                     text = text[(command.Length + 1)..];
             }
         }
-        return new(call, to, text.Trim(), command, Time(fields), Number(fields, "SNR"));
+        return new(call, to, text.Trim(), command, Time(fields), Number(fields, "SNR"), Number(fields, "SPEED"));
     }
 
     public static string Text(JsonElement fields, string name) =>

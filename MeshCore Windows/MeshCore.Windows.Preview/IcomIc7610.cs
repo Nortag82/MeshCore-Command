@@ -36,6 +36,20 @@ internal sealed class IcomIc7610 : IDisposable
             throw new IOException("IC-7610 frequency readback did not match the selected band.");
     }
 
+    internal int ReadDialHz()
+    {
+        byte[] bcd = Query([0x03], 5);
+        long value = 0;
+        for (int index = bcd.Length - 1; index >= 0; index--)
+        {
+            int high = bcd[index] >> 4, low = bcd[index] & 15;
+            if (high > 9 || low > 9) throw new IOException("The IC-7610 returned an invalid frequency.");
+            value = value * 100 + high * 10 + low;
+        }
+        if (value > int.MaxValue) throw new IOException("The IC-7610 returned an invalid frequency.");
+        return (int)value;
+    }
+
     internal void CheckTransmitDial(int dialHz)
     {
         RequireReceive();

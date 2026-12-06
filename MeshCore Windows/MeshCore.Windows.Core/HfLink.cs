@@ -11,7 +11,7 @@ public sealed record HfMessage(Guid Id, string From, string To, string Text, str
     DateTimeOffset Created, DateTimeOffset Updated, bool Incoming, bool Simulated, HfStatus Status, string Detail = "",
     Guid Attempt = default, DateTimeOffset? Sent = null, DateTimeOffset? Delivered = null,
     HfMessageFormat Format = HfMessageFormat.HfLink, bool Unread = false, int? Js8DialHz = null, string? Js8AckPeer = null,
-    string? Js8DeliveryId = null, bool Js8HeartbeatRetried = false)
+    string? Js8DeliveryId = null, bool Js8HeartbeatRetried = false, bool Js8Fragmented = false, int? Js8ReceiptSpeed = null, int? Js8DecodeSpeed = null)
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public bool CanResendJs8 => !Incoming && Format == HfMessageFormat.Js8Direct &&
@@ -28,7 +28,7 @@ public sealed record Js8BandDecode(DateTimeOffset Time, int? Dial, int Offset, i
 public sealed record Js8HeartbeatReply(string Callsign, DateTimeOffset Time);
 public sealed record Js8Drafts(string Destination = "", string Direct = "", string Broadcast = "");
 
-public sealed class HfLink
+public sealed partial class HfLink
 {
     private const string Operator = "local operator";
     internal const string DatabaseName = "hflink-native.sqlite3";
@@ -62,6 +62,7 @@ public sealed class HfLink
         Execute(db, """
             CREATE TABLE IF NOT EXISTS settings (id TEXT PRIMARY KEY, value TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS js8_command_parts (id TEXT PRIMARY KEY, value TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS js8_band (id TEXT PRIMARY KEY, time_ms INTEGER NOT NULL, value TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS js8_band_time ON js8_band(time_ms DESC);
             CREATE TABLE IF NOT EXISTS deleted_incoming (id TEXT PRIMARY KEY);
@@ -253,7 +254,7 @@ public sealed class HfLink
             if (deleted.ExecuteScalar() is not null || Read<HfMessage>(db, "messages", key) is not null) return null;
             var message = new HfMessage(id, received.From, received.To, received.Text, "", "", received.Time,
                 DateTimeOffset.UtcNow, true, false, HfStatus.Received, Format: format, Unread: unread && format == HfMessageFormat.Js8Direct,
-                Js8DeliveryId: deliveryId);
+                Js8DeliveryId: deliveryId, Js8DecodeSpeed: received.Speed);
             Write(db, "messages", key, message);
             return message;
         }
@@ -318,7 +319,7 @@ public sealed class HfLink
 
     public async Task SubmitJs8Async(string from, string destination, string text, HfMessageFormat format, Func<Task> send,
         bool scheduled = false, int? dialHz = null, string? ackPeer = null, Guid? resend = null, string? deliveryId = null,
-        bool heartbeatRetry = false)
+        bool heartbeatRetry = false, bool fragmented = false, Action<Guid>? started = null)
     {
         var now = DateTimeOffset.UtcNow;
         HfMessage message;
@@ -332,7 +333,8 @@ public sealed class HfLink
             {
                 message = Read<HfMessage>(db, "messages", id.ToString("D")) ?? throw new InvalidOperationException("This message is no longer available to resend.");
                 if (!message.CanResendJs8 || message.From != from || message.To != destination ||
-                    message.Text != text || format != HfMessageFormat.Js8Direct || message.Js8DeliveryId != deliveryId)
+                    message.Text != text || format != HfMessageFormat.Js8Direct || message.Js8DeliveryId != deliveryId ||
+                    message.Js8Fragmented != fragmented || (fragmented && message.Js8DialHz != dialHz))
                     throw new InvalidOperationException("This message is no longer available to resend.");
                 message = message with { Status = HfStatus.Sending, Detail = "", Updated = now, Js8DialHz = dialHz,
                     Js8HeartbeatRetried = message.Js8HeartbeatRetried || heartbeatRetry };
@@ -340,7 +342,7 @@ public sealed class HfLink
             else
             {
                 message = new(Guid.NewGuid(), from, destination, text, Operator, from, now, now,
-                    false, false, HfStatus.Sending, Format: format, Js8DialHz: dialHz, Js8AckPeer: ackPeer, Js8DeliveryId: deliveryId);
+                    false, false, HfStatus.Sending, Format: format, Js8DialHz: dialHz, Js8AckPeer: ackPeer, Js8DeliveryId: deliveryId, Js8Fragmented: fragmented);
             }
             SaveMessage(db, message, Operator, heartbeatRetry ? "JS8 message retried on recipient heartbeat" :
                 resend.HasValue ? "JS8Call resend approved" :
@@ -348,6 +350,7 @@ public sealed class HfLink
         }
         try
         {
+            started?.Invoke(message.Id);
             await send();
             if (format == HfMessageFormat.Js8CqReply)
                 FinishJs8Submission(message.Id, HfStatus.Sent, "Automatic CQ reply transmitted.");
@@ -370,7 +373,7 @@ public sealed class HfLink
         }
     }
 
-    public HfMessage? AcknowledgeJs8(Js8Received received, int? dialHz)
+    public HfMessage? AcknowledgeJs8(Js8Received received, int? dialHz, int? receiptSpeed = null)
     {
         if (received is not { Command: "ACK", Text.Length: 0 } || received.From == received.To) return null;
         var earliest = received.Time.AddMinutes(-15);
@@ -406,12 +409,12 @@ public sealed class HfLink
                     if (message.Status != HfStatus.Submitted) return null;
                     candidate = message;
                 }
-            return candidate is null ? null : SetStatus(db, candidate with { Delivered = received.Time },
+            return candidate is null ? null : SetStatus(db, candidate with { Delivered = received.Time, Js8ReceiptSpeed = receiptSpeed },
                 HfStatus.Delivered, $"JS8 ACK received from {received.From}.", Operator);
         }
     }
 
-    public HfMessage? AcknowledgeJs8Delivery(Js8Received received, int dialHz, string deliveryId)
+    public HfMessage? AcknowledgeJs8Delivery(Js8Received received, int dialHz, string deliveryId, int? receiptSpeed = null)
     {
         if (received.From == received.To ||
             HfCommandDelivery.Parse(received) is not { Kind: "RECEIVED" } receipt || receipt.Id != deliveryId) return null;
@@ -431,11 +434,12 @@ public sealed class HfLink
                     var message = JsonSerializer.Deserialize<HfMessage>(rows.GetString(0))!;
                     if (message.Format != HfMessageFormat.Js8Direct || message.From != received.To ||
                         message.To != received.From || message.Js8DialHz != dialHz || message.Created > received.Time ||
-                        message.Status is not (HfStatus.Submitted or HfStatus.Unconfirmed)) continue;
+                        message.Status is not (HfStatus.Submitted or HfStatus.Unconfirmed) &&
+                            !(message.Js8Fragmented && message.Status == HfStatus.Sending)) continue;
                     if (candidate is not null) return null;
                     candidate = message;
                 }
-            return candidate is null ? null : SetStatus(db, candidate with { Delivered = received.Time },
+            return candidate is null ? null : SetStatus(db, candidate with { Delivered = received.Time, Js8ReceiptSpeed = receiptSpeed },
                 HfStatus.Delivered, $"Command delivery receipt {deliveryId} from {received.From}.", Operator);
         }
     }
@@ -667,7 +671,7 @@ public sealed class HfLink
     public IReadOnlyList<HfMessage> Messages(int limit, IReadOnlyList<HfMessageFormat> formats) =>
         Messages(limit, formats, filterLegacyReports: false);
 
-    private IReadOnlyList<HfMessage> Messages(int limit, IReadOnlyList<HfMessageFormat> formats, bool filterLegacyReports, bool chatView = false)
+    private IReadOnlyList<HfMessage> Messages(int limit, IReadOnlyList<HfMessageFormat> formats, bool filterLegacyReports, bool chatView = false, string? local = null, string? peer = null)
     {
         if (formats.Count == 0) return [];
         lock (_gate)
@@ -681,6 +685,15 @@ public sealed class HfLink
                 query.Parameters.AddWithValue(parameters[index], (int)formats[index]);
             }
             query.CommandText = $"SELECT value FROM messages WHERE COALESCE(json_extract(value, '$.Format'), $legacy) IN ({string.Join(", ", parameters)})";
+            if (local is not null && peer is not null)
+            {
+                query.CommandText += """
+                     AND ((json_extract(value, '$.From') = $local AND json_extract(value, '$.To') = $peer)
+                       OR (json_extract(value, '$.From') = $peer AND json_extract(value, '$.To') = $local))
+                    """;
+                query.Parameters.AddWithValue("$local", local);
+                query.Parameters.AddWithValue("$peer", peer);
+            }
             if (chatView)
             {
                 query.CommandText += " AND (json_extract(value, '$.Format') = $public OR json_extract(value, '$.Incoming') = 0)";

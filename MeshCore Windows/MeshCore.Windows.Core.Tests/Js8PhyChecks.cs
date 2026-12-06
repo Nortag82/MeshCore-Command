@@ -90,6 +90,18 @@ internal static class Js8PhyChecks
                 !string.Concat(received.Select(frame => frame.Text)).Contains("HELLO", StringComparison.Ordinal))
                 throw new InvalidDataException($"The stock JS8 decoder did not recover the gfsk8 test message in mode {mode}.");
         }
+        await CheckMixedSpeedsAsync(stock, executable, directory, stop);
+        foreach (int mode in new[] { 0, 1 })
+        {
+            const string piece = "QWXZY0123?@/+(B)";
+            string command = HfCommandParts.Compose("G1XYZ", new("PART", "C29BA65081FD", "33A990FE", 3, 1, piece));
+            string wav = Path.Combine(directory, $"part-{mode}.wav");
+            int frames = await clean.EncodeMessageAsync(wav, mode, 1500, "M0ABC", "IO91", command, stop);
+            var decoded = await DecodeSlotsAsync(clean, wav, mode, frames, stop);
+            string text = string.Concat(decoded.Where(frame => frame.OffsetHz is > 1490 and < 1510).Select(frame => frame.Text));
+            if (frames > 8 || !text.Contains(command, StringComparison.Ordinal))
+                throw new InvalidDataException($"Command part failed waveform round-trip in mode {mode}.");
+        }
         const string device = "{0.0.0.00000000}.{01234567-89AB-CDEF-0123-456789ABCDEF}";
         var station = new Js8StationSettings("M0ABC", "IO91", device, device, "VOX", "", .2m, 0, 1500, false,
             Info: "ft-450 dipole").Validate();
@@ -113,6 +125,44 @@ internal static class Js8PhyChecks
             !replyText.Contains("TU 4 CQ SNR -12 GRID IO91 FT-450 DIPOLE", StringComparison.Ordinal))
             throw new InvalidDataException($"The reference JS8Call PHY did not recover the directed CQ reply: {replyText}");
         Console.WriteLine("gfsk8-modem-clean and the reference JS8Call PHY interoperated offline in all five modes, including a directed Normal-mode CQ reply.");
+    }
+
+    private static async Task CheckMixedSpeedsAsync(Js8PhyClient encoder, string executable, string directory, CancellationToken stop)
+    {
+        int[] modes = [0, 4, 1, 2, 8];
+        const string payload = "01ABab23CDcd";
+        const int rate = Js8ReceiveSlots.SampleRate;
+        var mix = new short[30 * rate];
+        var lanes = modes.Select(mode => new Js8ReceiveSlots(mode)).ToArray();
+        for (int index = 0; index < modes.Length; index++)
+        {
+            string path = Path.Combine(directory, $"mix-{modes[index]}.wav");
+            await encoder.EncodeWavAsync(path, modes[index], 650 + 400 * index, payload, 3, stop);
+            byte[] wav = File.ReadAllBytes(path);
+            for (int sample = 0; sample < (wav.Length - 44) / sizeof(short); sample++)
+            {
+                short next = System.Buffers.Binary.BinaryPrimitives.ReadInt16LittleEndian(wav.AsSpan(44 + sample * sizeof(short)));
+                mix[sample] += (short)(next / 4);
+            }
+        }
+
+        var slots = modes.Select(_ => new List<Js8ReceiveSlot>()).ToArray();
+        for (int offset = 0; offset < mix.Length; offset += rate / 5)
+        {
+            var time = DateTimeOffset.UnixEpoch.AddMilliseconds(120_000 + offset / (rate / 1000));
+            for (int index = 0; index < lanes.Length; index++)
+                lanes[index].Add(mix.AsSpan(offset, rate / 5), time, slots[index].Add);
+        }
+        // Replay the shared audio independently through all five mode decoders.
+        await using var decoder = new Js8ReceiveDecoder(executable, _ => { }, useClean: true);
+        for (int index = 0; index < modes.Length; index++)
+        {
+            int hz = 650 + 400 * index;
+            var frames = await decoder.DecodeAsync(slots[index][0], modes[index], hz, stop);
+            if (!frames.Any(frame => frame.Frame == payload && Math.Abs(frame.OffsetHz - hz) < 6))
+                throw new InvalidDataException($"Mixed audio did not decode JS8 speed {modes[index]}.");
+        }
+        Console.WriteLine("All five JS8 speeds decoded from one mixed audio stream.");
     }
 
     private static async Task<List<Js8PhyFrame>> DecodeSlotsAsync(Js8PhyClient worker, string path, int mode, int count, CancellationToken stop)

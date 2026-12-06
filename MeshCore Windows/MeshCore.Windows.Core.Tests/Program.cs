@@ -56,6 +56,50 @@ if (args.Contains("--live-mercury-release-test"))
 await HfLinkChecks.RunAsync();
 await Js8CallChecks.RunAsync();
 await Js8PhyChecks.RunAsync();
+var fragmentsDirectory = Directory.CreateTempSubdirectory("mcc-js8-parts-check-");
+try
+{
+    string path = Path.Combine(fragmentsDirectory.FullName, "hf.sqlite");
+    var receive = new Js8Received("G1XYZ", "M0ABC", "", "MSG", DateTimeOffset.UtcNow, -12);
+    const string sample = "PLEASE CHECK BOTH RADIOS AND CONFIRM RECEIPT.";
+    string[] parts = HfCommandParts.Split(sample);
+    string hash = HfCommandParts.Checksum(sample);
+    const string id = "112233AABBCC";
+    var hf = new HfLink(path);
+    HfCommandParts.Packet Part(int index)
+    {
+        string wire = HfCommandParts.Compose(receive.To, new("PART", id, hash, parts.Length, index, parts[index]));
+        return HfCommandParts.Parse(receive with { Text = wire[(receive.To.Length + 5)..] }) ??
+            throw new InvalidDataException("Numbered part did not round-trip.");
+    }
+    Check(hf.TrackJs8Parts(receive, 7_078_000, Part(2))?.Mask == 4, "Last part was not saved out of order.");
+    Check(hf.TrackJs8Parts(receive, 7_078_000, Part(0))?.Mask == 5, "Partial transfer mask missed a saved part.");
+    hf = new HfLink(path);
+    var ask = new HfCommandParts.Packet("ASK", id, hash, parts.Length);
+    Check(hf.TrackJs8Parts(receive, 7_078_000, ask) is { Mask: 5, Complete: null }, "Expected exactly one missing part after reopening the database.");
+    Check(hf.TrackJs8Parts(receive, 14_078_000, ask) is null, "Parts from another frequency must be isolated.");
+    Check(hf.TrackJs8Parts(receive, 7_078_000, Part(1) with { Text = new string('X', HfCommandParts.PartLength) }) is { Mask: 0, Complete: null },
+        "Invalid whole-message checksum must clear the bitmap.");
+    foreach (int index in new[] { 2, 0, 1, 1 }) hf.TrackJs8Parts(receive, 7_078_000, Part(index));
+    Check(hf.TrackJs8Parts(receive, 7_078_000, ask)?.Complete == sample, "Reassembled text differs from the original.");
+    Console.WriteLine("Command parts passed wire round-trip, durable bitmap, duplicate and integrity checks.");
+    Guid? sendingId = null;
+    await hf.SubmitJs8Async("M0ABC", "G1XYZ", sample, HfMessageFormat.Js8Direct, () =>
+    {
+        Check(sendingId.HasValue && hf.Js8InboxMessages().Any(item => item.Id == sendingId && item.Status == HfStatus.Sending),
+            "Outbox progress should start after saving the exact outgoing row.");
+        return Task.CompletedTask;
+    }, dialHz: 7_078_000, deliveryId: id, fragmented: true, started: id => sendingId = id);
+    var at = DateTimeOffset.UtcNow.AddSeconds(5);
+    Check(hf.AcknowledgeJs8Delivery(receive with { Time = at, Text = $"HFLC1 RECEIVED {id}" }, 7_078_000, id, receiptSpeed: 1) is not null,
+        "The test receipt did not match the saved outgoing message.");
+    hf.SaveJs8BandDecode(new(at.AddSeconds(1), 7_078_000, 1500, -14, "G1XYZ: M0ABC HEARTBEAT SNR -09", 3));
+    hf.SaveJs8BandDecode(new(at.AddSeconds(2), 7_078_000, 1500, -7, "G1XYZ: G2XYZ HEARTBEAT SNR -02", 3));
+    var link = hf.Js8LinkHistory("M0ABC", "G1XYZ");
+    Check(link is { HeardSnr: -7, ReportedSnr: -9, LastReceiptSpeed: 1 } && link.LastTwoWay == link.ReportTime,
+        "Contact history must distinguish both SNR directions and show the saved receipt speed.");
+}
+finally { fragmentsDirectory.Delete(recursive: true); }
 using (var http = new HttpClient(new MercuryReleaseTestHandler()))
 {
     var client = new MercuryReleaseClient(http);

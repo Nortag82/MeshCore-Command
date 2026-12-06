@@ -52,6 +52,7 @@ internal sealed partial class HfJs8View : UserControl
     private sealed record ChatRow(Js8BandDecode? Band, HfMessage? Message)
     {
         public DateTimeOffset Time => Message?.Created ?? Band!.Time;
+        public int? DecodeSpeed => Message?.Js8DecodeSpeed ?? Band?.Speed;
         public string Text => Message is { } item ? $"{item.From}: {item.To} {item.Text}" : Band!.Text;
         public object Key => Message is { } item ? item.Id : (Band!.Time, Band.Dial, Band.Offset, Band.Speed, Band.Directed);
         public string Kind => Message switch
@@ -83,7 +84,7 @@ internal sealed partial class HfJs8View : UserControl
         ("Time", row => row.Time.ToLocalTime().ToString("HH:mm:ss")),
         ("Dial", row => (row.Band?.Dial ?? row.Message?.Js8DialHz) is { } dial ? $"{dial / 1_000_000m:0.000000} MHz" : ""),
         ("Offset", row => row.Band is { } band ? $"{band.Offset} Hz" : ""),
-        ("SNR", row => row.Band?.Snr is { } snr ? $"{snr} dB" : ""), ("Activity", row => row.Kind), ("Message", row => row.Text));
+        ("SNR", row => row.Band?.Snr is { } snr ? $"{snr} dB" : ""), ("Activity", row => row.Kind), ("Message", row => row.Text), ("Speed", row => DecodeSpeedLabel(row.DecodeSpeed)));
     private readonly HashSet<TabPage> _dirtyTabs = [];
     private readonly System.Windows.Forms.Timer _rowRefresh = new() { Interval = 200 };
     private int _bandRowsToShow = BandActivityLimit;
@@ -211,8 +212,10 @@ internal sealed partial class HfJs8View : UserControl
             Text = "HFLink", AutoSize = true, Anchor = AnchorStyles.Left,
             Font = new Font("Segoe UI", 14, FontStyle.Bold), Margin = new Padding(8, 0, 14, 0)
         };
-        var toolbar = Row(_back, title, settings, _band, _heartbeatButton, _heartbeatNow, _cq, _installJs8,
-            _waterfallToggle, _activity, _stopTx, _resumeModem);
+        _checkRadio = Button("Check setup…", CheckRadioAsync);
+        _checkRadio.Name = "hfLinkCheckRadio";
+        var toolbar = Row(_back, title, settings, _checkRadio, _band, _heartbeatButton, _heartbeatNow, _cq, _installJs8,
+            _waterfallToggle, _activity, _catReceive, _stopTx, _resumeModem);
         toolbar.Margin = new Padding(0, 0, 0, 5);
         _inboxAlert = Button("New message in HFLink", () =>
         {
@@ -240,7 +243,7 @@ internal sealed partial class HfJs8View : UserControl
         var radioDetails = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
         radioDetails.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         radioDetails.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        _receiveStatistics.Reset(_settings.Station?.Speed);
+        _receiveStatistics.Reset(_settings.Station?.Speed, _settings.Station?.MultiDecode == true);
         radioDetails.Controls.Add(_receiveStatistics, 0, 0);
         radioDetails.Controls.Add(CreateAudioControls(), 1, 0);
         waterfallArea.Controls.Add(_waterfall, 0, 0);
@@ -283,6 +286,10 @@ internal sealed partial class HfJs8View : UserControl
         };
         _inboxRows.Columns.Add(resendColumn);
         resendColumn.DisplayIndex = 4;
+        _inboxRows.Columns[5].DisplayIndex = 5;
+        _inboxRows.Columns[5].AutoSizeMode = DataGridViewAutoSizeColumnMode.None;
+        _inboxRows.Columns[5].Width = 82;
+        _inboxRows.Columns[4].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
         _inboxRows.CellValueNeeded += (_, args) =>
         {
             if (args.ColumnIndex == resendColumn.Index)
@@ -298,9 +305,11 @@ internal sealed partial class HfJs8View : UserControl
         };
         _inboxRows.CellFormatting += (_, args) =>
         {
-            if (args.ColumnIndex != 3 || SystemInformation.HighContrast ||
-                _inboxRows.ItemAt(args.RowIndex) is not { Incoming: false, Format: HfMessageFormat.Js8Direct } message ||
-                args.CellStyle is not { } style) return;
+            if (args.ColumnIndex != 3 ||
+                _inboxRows.ItemAt(args.RowIndex) is not { Incoming: false, Format: HfMessageFormat.Js8Direct } message) return;
+            if (message.Status == HfStatus.Sending && message.Id == _outgoingId)
+                args.Value = _outgoingProgress;
+            if (SystemInformation.HighContrast || args.CellStyle is not { } style) return;
             if (message.Status == HfStatus.Delivered)
                 style.ForeColor = style.SelectionForeColor = Color.FromArgb(128, 242, 174);
             else if (message.CanResendJs8)
@@ -319,7 +328,8 @@ internal sealed partial class HfJs8View : UserControl
         {
             if (args.ColumnIndex < 0 || args.ColumnIndex == resendColumn.Index ||
                 _inboxRows.ItemAt(args.RowIndex) is not { } message) return;
-            ShowMessageReader(message.Text, $"{message.From} → {message.To} · {message.Created.ToLocalTime():g}");
+            string speed = message.Incoming ? $" · Decoded speed {DecodeSpeedLabel(message.Js8DecodeSpeed)}" : "";
+            ShowMessageReader(message.Text, $"{message.From} → {message.To} · {message.Created.ToLocalTime():g}{speed}");
         };
         _inboxRows.KeyUp += (_, args) =>
         {
@@ -338,11 +348,15 @@ internal sealed partial class HfJs8View : UserControl
         _broadcastTimer.Tick += async (_, _) => await RepeatBroadcastAsync();
         _heartbeatTimer.Tick += async (_, _) => await SendHeartbeatAsync();
         _chatRows.Name = "hfLinkChat";
+        _chatRows.Columns[6].AutoSizeMode = DataGridViewAutoSizeColumnMode.None;
+        _chatRows.Columns[6].Width = 82;
+        _chatRows.Columns[6].DisplayIndex = 4;
+        _chatRows.Columns[5].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
         _chatRows.Columns[4].Width = 192;
         _chatRows.CellDoubleClick += (_, args) =>
         {
             if (args.ColumnIndex >= 0 && _chatRows.ItemAt(args.RowIndex) is { } row)
-                ShowMessageReader(row.Text, $"{row.Time.ToLocalTime():g} · {row.Kind}");
+                ShowMessageReader(row.Text, $"{row.Time.ToLocalTime():g} · {row.Kind} · Decoded speed {DecodeSpeedLabel(row.DecodeSpeed)}");
         };
         var earlier = Button("Show earlier activity", () =>
         {
@@ -429,8 +443,9 @@ internal sealed partial class HfJs8View : UserControl
         _contactRows.Columns[2].FillWeight = 65;
         _contactRows.CurrentCellChanged += (_, _) =>
         {
-            if (!_contactRows.UpdatingItems && _tabs.SelectedTab == _contacts)
-                _contactMap?.FocusContact(_contactRows.SelectedItem?.Station.Callsign);
+            if (_contactRows.UpdatingItems || _tabs.SelectedTab != _contacts) return;
+            _contactMap?.FocusContact(_contactRows.SelectedItem?.Station.Callsign);
+            RefreshContactLink();
         };
         _contactRows.CellClick += (_, args) =>
         {
@@ -441,13 +456,15 @@ internal sealed partial class HfJs8View : UserControl
             MarkRowsDirty(_contacts);
             RefreshVisibleRows();
         };
-        var list = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
+        var list = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4 };
         list.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         list.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         list.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        list.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         list.Controls.Add(_contactSearch, 0, 0);
         list.Controls.Add(_contactRows, 0, 1);
-        list.Controls.Add(Row(contactMessage, showAllContacts), 0, 2);
+        list.Controls.Add(_contactLink, 0, 2);
+        list.Controls.Add(Row(contactMessage, showAllContacts), 0, 3);
         if (_contactMap is null) _contacts.Controls.Add(list);
         else
         {
@@ -721,12 +738,13 @@ internal sealed partial class HfJs8View : UserControl
             MarkRowsDirty(_contacts);
             if (acknowledgeNative && Js8CallClient.Number(data.Params, "DIAL") is int dial &&
                 Js8CallClient.Number(data.Params, "OFFSET") is int commandOffset &&
-                HandleCommandDelivery(incoming, dial, commandOffset)) return;
+                HandleCommandDelivery(incoming, dial, commandOffset, incoming.Speed)) return;
             if (incoming.Command == "ACK" && incoming.To == _callsign)
             {
-                if (_store.AcknowledgeJs8(incoming, Js8CallClient.Number(data.Params, "DIAL")) is not null)
+                int? receiptSpeed = Js8CallClient.Number(data.Params, "SPEED") ?? (acknowledgeNative ? _settings.Station?.Speed : null);
+                if (_store.AcknowledgeJs8(incoming, Js8CallClient.Number(data.Params, "DIAL"), receiptSpeed) is not null)
                 {
-                    MarkRowsDirty(_inbox);
+                    MarkRowsDirty(_inbox, _contacts);
                     SetStatus($"Sent and Received · ACK from {incoming.From}");
                 }
             }
@@ -734,7 +752,10 @@ internal sealed partial class HfJs8View : UserControl
                 incoming.Command == "MSG" && incoming.To == _callsign &&
                 _settings.Station is { AutoReply: true } station &&
                 Js8CallClient.Number(data.Params, "OFFSET") is int offset)
-                QueueNativeAcknowledgement(incoming.From, station, offset);
+                QueueNativeAcknowledgement(incoming.From, station with
+                {
+                    Speed = station.MultiDecode && incoming.Speed is 0 or 1 or 2 or 4 or 8 ? incoming.Speed.Value : station.Speed
+                }, offset);
         }
         else if (data.Type == "INBOX.MESSAGES" && data.Params.ValueKind == JsonValueKind.Object &&
             data.Params.TryGetProperty("MESSAGES", out var messages) && messages.ValueKind == JsonValueKind.Array)
@@ -826,7 +847,16 @@ internal sealed partial class HfJs8View : UserControl
         {
             if (!CommandLinkReady(to)) { SetStatus("Check the Command link before sending, or send standard JS8."); return; }
             if (body.Length > HfCommandDelivery.MaxTextLength)
-                throw new ArgumentException($"Confirmed messages support up to {HfCommandDelivery.MaxTextLength} characters.");
+            {
+                if (body.Length > HfCommandParts.MaxTextLength)
+                    throw new ArgumentException($"Confirmed messages support up to {HfCommandParts.MaxTextLength} characters.");
+                if (await SendCommandPartsAsync(to, body, HfCommandDelivery.NewId()))
+                {
+                    draft.Clear();
+                    SaveDrafts();
+                }
+                return;
+            }
             deliveryId = HfCommandDelivery.NewId();
             command = HfCommandDelivery.Compose(to, "MSG", deliveryId, body);
         }
@@ -864,6 +894,11 @@ internal sealed partial class HfJs8View : UserControl
             SetStatus($"Check the Command link with {message.To} before resending this message.");
             return;
         }
+        if (message.Js8Fragmented && message.Js8DeliveryId is { } fragmentedId)
+        {
+            await SendCommandPartsAsync(message.To, message.Text, fragmentedId, resend: message);
+            return;
+        }
         string command = message.Js8DeliveryId is { } deliveryId
             ? HfCommandDelivery.Compose(message.To, "MSG", deliveryId, message.Text)
             : Js8CallClient.Compose(message.To, message.Text, publicMessage: false);
@@ -891,13 +926,15 @@ internal sealed partial class HfJs8View : UserControl
         try
         {
             await _store.SubmitJs8Async(_callsign, to, body, format, () => SendNativeAsync(command, station, executable),
-                dialHz: station.DialHz, ackPeer: ackPeer, resend: resend, deliveryId: deliveryId, heartbeatRetry: heartbeatRetry);
-            if (!_txHalted) SetStatus("Transmission finished. Receiving.");
+                dialHz: station.DialHz, ackPeer: ackPeer, resend: resend, deliveryId: deliveryId, heartbeatRetry: heartbeatRetry,
+                started: format == HfMessageFormat.Js8Direct ? BeginOutgoing : null);
+            if (!_txHalted) SetStatus(format == HfMessageFormat.Js8Direct
+                ? "Transmission finished. Listening for a receipt." : "Transmission finished. Receiving.");
         }
         finally
         {
             _sending = false;
-            if (!IsDisposed) { MarkRowsDirty(MessageTab(format)); SetActions(); }
+            if (!IsDisposed) { EndOutgoing(); MarkRowsDirty(MessageTab(format), _contacts); SetActions(); }
         }
     }
 
@@ -928,7 +965,7 @@ internal sealed partial class HfJs8View : UserControl
             await SubmitNativeMessageAsync(command, to, body, format, ackPeer, deliveryId: deliveryId, commandSpeed: speed);
             return true;
         }
-        if (_txHalted || _sending || _client is not { } client || _lifetime is null || _callsign.Length == 0) return false;
+        if (_txHalted || _sending || _radioChecking || _client is not { } client || _lifetime is null || _callsign.Length == 0) return false;
         _sending = true;
         SetActions();
         try
@@ -944,7 +981,7 @@ internal sealed partial class HfJs8View : UserControl
         finally
         {
             _sending = false;
-            if (!IsDisposed) { MarkRowsDirty(MessageTab(format)); SetActions(); }
+            if (!IsDisposed) { EndOutgoing(); MarkRowsDirty(MessageTab(format), _contacts); SetActions(); }
         }
     }
 
@@ -1101,7 +1138,8 @@ internal sealed partial class HfJs8View : UserControl
 
     private async Task ConfigureAsync()
     {
-        if (_sending || _activity.Text == "TX active") { SetStatus("Wait for transmission to finish before changing HFLink settings."); return; }
+        if (_radioChecking || _sending || _activity.Text == "TX active")
+        { SetStatus("Wait for the current radio operation before changing HFLink settings."); return; }
         if (_broadcastTimer.Enabled || _heartbeatTimer.Enabled)
         {
             StopSchedules();
@@ -1123,7 +1161,8 @@ internal sealed partial class HfJs8View : UserControl
             ReplyToCq = wasReplyingToCq && NativeReady && !_txHalted;
             return;
         }
-        if (_sending || _activity.Text == "TX active") { SetStatus("Wait for transmission to finish before changing HFLink settings."); return; }
+        if (_radioChecking || _sending || _activity.Text == "TX active")
+        { SetStatus("Wait for the current radio operation before changing HFLink settings."); return; }
         await StopAsync();
         _store.SaveJs8Settings(dialog.Settings);
         _settings = dialog.Settings;
@@ -1139,7 +1178,7 @@ internal sealed partial class HfJs8View : UserControl
     private async Task LabTransmitAsync(Js8StationSettings station, string wav, int mode, int frames,
         Action<string> report, CancellationToken stop)
     {
-        if (!_connectAllowed || _txHalted || _settings.Station != station || _nativeTx is not null || _sending || _activity.Text == "TX active")
+        if (!_connectAllowed || _txHalted || _radioChecking || _settings.Station != station || _nativeTx is not null || _sending || _activity.Text == "TX active")
             throw new InvalidOperationException("Wait for an idle modem and check the station settings before transmitting.");
         bool restart = _modem.IsRunning;
         bool paused = false;
@@ -1250,7 +1289,7 @@ internal sealed partial class HfJs8View : UserControl
 
     private async Task SetDialAsync(int hz)
     {
-        if (_settings.Station is not { } station || station.DialHz == hz || _sending || _haltInProgress ||
+        if (_settings.Station is not { } station || station.DialHz == hz || _sending || _radioChecking || _haltInProgress ||
             _nativeTx is not null || _activity.Text == "TX active" || _lab?.IsTransmitting == true) return;
 
         bool cqWasEnabled = ReplyToCq;
@@ -1261,7 +1300,7 @@ internal sealed partial class HfJs8View : UserControl
         var changed = _settings with { Station = station with { DialHz = hz } };
         _store.SaveJs8Settings(changed);
         _settings = changed;
-        _receiveStatistics.Reset(station.Speed);
+        _receiveStatistics.Reset(station.Speed, station.MultiDecode);
         _lab?.SetDial(hz);
         if (station.CatRadio is Js8CatRadio.IcomIc7610 or Js8CatRadio.Hamlib && _client is null)
         {
@@ -1420,16 +1459,17 @@ internal sealed partial class HfJs8View : UserControl
     private void SetActions()
     {
         if (IsDisposed) return;
+        _checkRadio.Enabled = CanCheckRadio;
         _installJs8.Visible = false;
         _installJs8.Enabled = _installerDownload is null;
-        bool available = CanSendNative || !_txHalted && !_sending && _client is not null && _callsign.Length != 0;
+        bool available = CanSendNative || !_txHalted && !_sending && !_radioChecking && _client is not null && _callsign.Length != 0;
         _stopTx.Enabled = !_haltInProgress && (_lab?.IsTransmitting == true || NativeReady || _nativeTx is not null || _modem.IsRunning || _client is not null);
         _resumeModem.Visible = _txHalted;
         _resumeModem.Enabled = !_haltInProgress && !_modem.IsRunning;
         _lab?.SetTransmitInhibited(_txHalted || _nativeTx is not null || _sending);
         _txAudio.Enabled = _settings.Station is not null && !_sending && _nativeTx is null && _lab?.IsTransmitting != true;
         SetAutoRxAction();
-        _band.Enabled = _settings.Station is not null && !_sending && _nativeTx is null &&
+        _band.Enabled = _settings.Station is not null && !_sending && !_radioChecking && _nativeTx is null &&
             _activity.Text != "TX active" && _lab?.IsTransmitting != true;
         RefreshBandSelection();
         bool inbox = _tabs.SelectedTab == _inbox;
@@ -1557,11 +1597,15 @@ internal sealed partial class HfJs8View : UserControl
             _contactMap?.FocusContact(null);
         }
         _contactMap?.SetContacts(stations);
+        RefreshContactLink();
     }
 
     private static HfVirtualGrid<HfMessage> MessageGrid() => new(message => message.Id,
         ("Time", message => message.Created.ToLocalTime().ToString("g")), ("From", message => message.From), ("To", message => message.To),
-        ("Status", MessageStatus), ("Message", message => message.Text));
+        ("Status", MessageStatus), ("Message", message => message.Text), ("Speed", message => DecodeSpeedLabel(message.Js8DecodeSpeed)));
+
+    private static string DecodeSpeedLabel(int? speed) =>
+        speed is 0 or 1 or 2 or 4 or 8 ? HfJs8SettingsDialog.SpeedName(speed.Value) : "—";
 
     private static string MessageStatus(HfMessage message) => message switch
     {
