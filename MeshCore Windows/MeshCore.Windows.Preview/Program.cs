@@ -1334,6 +1334,8 @@ internal sealed class PreviewWindow : Form
             view.Controls.Find("hfLinkOpenBroadcast", true).Length != 0 ||
             view.Controls.Find("hfLinkToolbarBand", true).SingleOrDefault() is not ComboBox toolbarBand ||
             toolbarBand.Items.Count != 11 || toolbarBand.SelectedItem is not HfJs8SettingsDialog.BandPreset { Hz: 14_078_000 } ||
+            view.Controls.Find("hfLinkTuneAntenna", true).SingleOrDefault() is not Button { Visible: false, Enabled: false } tuneAntenna ||
+            tuneAntenna.Parent != toolbarBand.Parent ||
             view.Controls.Find("hfLinkSendBroadcast", true).SingleOrDefault() is not Button sendBroadcast ||
             view.Controls.Find("hfLinkDirectDraft", true).SingleOrDefault() is not TextBox direct ||
             view.Controls.Find("hfLinkBroadcastDraft", true).SingleOrDefault() is not TextBox broadcast ||
@@ -1353,6 +1355,8 @@ internal sealed class PreviewWindow : Form
         foreach (int hz in new[] { 7_078_000, 14_078_000 })
         {
             toolbarBand.SelectedItem = HfJs8SettingsDialog.BandPresets.Single(band => band.Hz == hz);
+            direct.Text = $"Editing draft while selecting {hz}";
+            if (toolbarBand.SelectedItem is not HfJs8SettingsDialog.BandPreset selected || selected.Hz != hz) return false;
             commitBandSelection.Invoke(toolbarBand, [EventArgs.Empty]);
             if (bandSettings.Js8Settings().Station?.DialHz != hz) return false;
         }
@@ -1501,6 +1505,17 @@ internal sealed class PreviewWindow : Form
             "  3073  Icom                   IC-7300                 20250517.14     Stable      RIG_MODEL_IC7300"
         ]);
         if (!catalog.Select(model => model.Name).SequenceEqual(["Icom IC-7300", "Yaesu FT-450"])) return false;
+        int starts = 0, aborts = 0, polls = 0;
+        if (!HamlibRig.RunTunerCycle(() => starts++, () => polls++ == 0, () => aborts++, CancellationToken.None) ||
+            starts != 1 || polls != 2 || aborts != 0) return false;
+        using var stopTune = new CancellationTokenSource();
+        try
+        {
+            HamlibRig.RunTunerCycle(() => { starts++; stopTune.Cancel(); }, () => true, () => aborts++, stopTune.Token);
+            return false;
+        }
+        catch (OperationCanceledException) when (stopTune.IsCancellationRequested) { }
+        if (starts != 2 || aborts != 1) return false;
         if (!File.Exists(Path.Combine(AppContext.BaseDirectory, "hamlib", "rigctl.exe"))) return true;
         if (!HamlibRig.Models().Any(model => model.Name == "Icom IC-7300")) return false;
 

@@ -95,7 +95,7 @@ internal sealed partial class HfJs8View : UserControl
     private readonly Label _activity = new() { AutoSize = true, Anchor = AnchorStyles.Left };
     private readonly Label _target = new() { Text = "To", AutoSize = true, Anchor = AnchorStyles.Left };
     private readonly Button _send, _broadcast, _leaveAtRelay, _checkRelay, _retrieve, _reply;
-    private readonly Button _installJs8, _waterfallToggle, _stopTx, _back;
+    private readonly Button _installJs8, _waterfallToggle, _stopTx, _back, _tuneAntenna;
     private readonly ComboBox _band = new()
     {
         Name = "hfLinkToolbarBand", AccessibleName = "JS8 band", DropDownStyle = ComboBoxStyle.DropDownList,
@@ -191,16 +191,17 @@ internal sealed partial class HfJs8View : UserControl
         });
         _resumeModem.Name = "hfLinkResumeModem";
         _band.Items.AddRange(HfJs8SettingsDialog.BandPresets.ToArray());
+        RefreshBandSelection();
         _band.SelectionChangeCommitted += async (_, _) =>
         {
             try
             {
                 if (_band.SelectedItem is HfJs8SettingsDialog.BandPreset preset) await SetDialAsync(preset.Hz);
             }
-            catch (Exception error) when (error is Microsoft.Data.Sqlite.SqliteException or IOException or SocketException
-                or TimeoutException or OperationCanceledException)
+            catch (Exception error) when (error is Microsoft.Data.Sqlite.SqliteException or IOException or SocketException or
+                TimeoutException or OperationCanceledException or InvalidOperationException or UnauthorizedAccessException or Win32Exception)
             {
-                SetStatus("HFLink band change: " + error.Message);
+                SetStatus("HFLink band change failed. " + error.Message);
             }
             finally { RefreshBandSelection(); }
         };
@@ -219,7 +220,10 @@ internal sealed partial class HfJs8View : UserControl
         };
         _checkRadio = Button("Check setup…", CheckRadioAsync);
         _checkRadio.Name = "hfLinkCheckRadio";
-        var toolbar = Row(_back, title, settings, _checkRadio, _band, _heartbeatButton, _heartbeatNow, _cq, _installJs8,
+        _tuneAntenna = Button("Tune antenna…", TuneAntennaAsync);
+        _tuneAntenna.Name = "hfLinkTuneAntenna";
+        _tuneAntenna.AccessibleDescription = "Run the FT-450 antenna tuner on the current dial frequency.";
+        var toolbar = Row(_back, title, settings, _checkRadio, _band, _tuneAntenna, _heartbeatButton, _heartbeatNow, _cq, _installJs8,
             _waterfallToggle, _activity, _catReceive, _stopTx, _resumeModem);
         toolbar.Margin = new Padding(0, 0, 0, 5);
         _inboxAlert = Button("New message in HFLink", () =>
@@ -1208,6 +1212,7 @@ internal sealed partial class HfJs8View : UserControl
         finally { if (!IsDisposed) Enabled = true; }
         if (IsDisposed) return;
         _settings = dialog.Settings;
+        RefreshBandSelection();
         MarkRowsDirty(_stats);
         ReplyToCq = dialog.ReplyToCq && !_txHalted;
         _lab?.SetStation(_settings.Station);
@@ -1339,18 +1344,33 @@ internal sealed partial class HfJs8View : UserControl
         StopSchedules();
         ClearNativeAcknowledgements();
         ClearCommandLinks();
-        var changed = _settings with { Station = station with { DialHz = hz } };
+        var nextStation = station with { DialHz = hz };
+        bool nativeCat = _connectAllowed && _client is null &&
+            station.CatRadio is Js8CatRadio.IcomIc7610 or Js8CatRadio.Hamlib;
+        bool dialConfirmed = false;
+        if (nativeCat && !_txHalted)
+        {
+            _sending = true;
+            SetActions();
+            try
+            {
+                await StopNativeModemAsync();
+                if (_txHalted || IsDisposed) return;
+                await TuneNativeDialAsync(nextStation);
+                if (IsDisposed) return;
+                dialConfirmed = true;
+            }
+            finally { _sending = false; SetActions(); }
+        }
+
+        var changed = _settings with { Station = nextStation };
         _store.SaveJs8Settings(changed);
         _settings = changed;
         _receiveStatistics.Reset(station.Speed, station.MultiDecode);
         _lab?.SetDial(hz);
-        if (station.CatRadio is Js8CatRadio.IcomIc7610 or Js8CatRadio.Hamlib && _client is null)
+        if (nativeCat)
         {
-            _sending = true;
-            SetActions();
-            try { await StopNativeModemAsync(); }
-            finally { _sending = false; }
-            if (!_txHalted) StartNativeModem();
+            if (!_txHalted) StartNativeModem(dialAlreadyConfirmed: dialConfirmed);
             else SetStatus("Band saved. Resume the modem to tune the radio.");
             SetActions();
             return;
@@ -1502,6 +1522,8 @@ internal sealed partial class HfJs8View : UserControl
     {
         if (IsDisposed) return;
         _checkRadio.Enabled = CanCheckRadio;
+        _tuneAntenna.Visible = HasAntennaTunerControl;
+        _tuneAntenna.Enabled = CanTuneAntenna;
         _installJs8.Visible = false;
         _installJs8.Enabled = _installerDownload is null;
         bool available = CanSendNative || !_txHalted && !_sending && !_radioChecking && _client is not null && _callsign.Length != 0;
@@ -1513,7 +1535,6 @@ internal sealed partial class HfJs8View : UserControl
         SetAutoRxAction();
         _band.Enabled = _settings.Station is not null && !_sending && !_radioChecking && _nativeTx is null &&
             _activity.Text != "TX active" && _lab?.IsTransmitting != true;
-        RefreshBandSelection();
         bool inbox = _tabs.SelectedTab == _inbox;
         bool publicChat = _tabs.SelectedTab == _chat;
         bool relay = available && _settings.Relay.Length > 0 && _settings.Relay != _callsign;

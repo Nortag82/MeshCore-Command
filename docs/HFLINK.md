@@ -12,6 +12,8 @@ Enable **Decode all JS8 speeds (MULTI)** under **HFLink → Settings** to receiv
 
 Use **Check setup…** on the HFLink toolbar to read the CAT dial, see the selected input’s recent peak level and check for decoded activity. The check sends no PTT or tuning commands. When CAT PTT confirms the radio has returned to receive after a transmission, the toolbar shows **Radio confirmed RX**.
 
+With **Yaesu FT-450** selected from the Hamlib list, **Tune antenna…** beside the band dropdown starts the radio’s antenna tuner after you confirm. It uses the current dial and briefly transmits a carrier. The radio must have a compatible tuner configured. Check the radio’s tuner indicator and SWR to verify the match. **Stop TX** requests cancellation.
+
 **Back to radio** keeps HFLink listening while you use MeshCore Command. HFLink remembers the waterfall visibility and **Hide heartbeats** filter when you reopen the app.
 
 Right-click **HFLink** in the board toolbar and select **Undock HFLink** to use it in a separate window. Select **Dock HFLink** in that window to bring it back into MeshCore Command.

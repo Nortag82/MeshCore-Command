@@ -35,7 +35,54 @@ internal sealed partial class HfJs8View
     private bool CanSendNative => NativeReady && !_txHalted && !_radioChecking && !_sending && _nativeTx is null &&
         _lab?.IsTransmitting != true && Js8LabTransmitter.SupportsPtt(_settings.Station);
 
-    private void StartNativeModem()
+    private bool HasAntennaTunerControl => _settings.Station is
+        { CatRadio: Js8CatRadio.Hamlib, HamlibModel: HamlibRig.YaesuFt450Model };
+    private bool CanTuneAntenna => HasAntennaTunerControl && CanSendNative && !_haltInProgress;
+
+    private async Task TuneAntennaAsync()
+    {
+        if (!CanTuneAntenna) return;
+        var (station, _) = PrepareNativeTransmit();
+        if (MessageBox.Show(this,
+                $"Start the FT-450 antenna tuner on {station.DialHz / 1_000_000m:0.000000} MHz? The radio will transmit a tuning carrier. Confirm the frequency is clear.",
+                "Tune antenna", MessageBoxButtons.OKCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.OK)
+            return;
+        if (!CanTuneAntenna || _settings.Station != station) return;
+
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(_nativeRxStop!.Token);
+        _nativeTxStop = stop;
+        _activity.Text = "TX active";
+        _catReceive.Visible = false;
+        SetStatus("Running the FT-450 antenna tuner…");
+        Task<bool> tuning = Task.Run(() =>
+        {
+            stop.Token.ThrowIfCancellationRequested();
+            using var radio = new HamlibRig(station, tunerSession: true);
+            return radio.TuneAntenna(stop.Token);
+        }, stop.Token);
+        _nativeTx = tuning;
+        SetActions();
+        try
+        {
+            bool sawCarrier = await tuning;
+            SetStatus(sawCarrier ? "Antenna tuning ended. Radio confirmed RX. Check SWR."
+                : "Tuner command sent. Radio reports RX. Check the TUNER indicator and SWR on the radio.");
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        catch (HfCatReleaseException error) { HaltAfterUnconfirmedCatReceive(error); }
+        finally
+        {
+            _nativeTx = null;
+            _nativeTxStop = null;
+            if (!IsDisposed)
+            {
+                _activity.Text = NativeReady && !_txHalted ? "RX" : "";
+                SetActions();
+            }
+        }
+    }
+
+    private void StartNativeModem(bool dialAlreadyConfirmed = false)
     {
         if (!_connectAllowed || _txHalted || _nativeRx is { IsCompleted: false }) return;
         if (Js8PhyLab.CleanExecutable() is not { } executable)
@@ -52,10 +99,31 @@ internal sealed partial class HfJs8View
         _nativeRxStop = new CancellationTokenSource();
         _nativeMessages.Clear();
         _receiveStatistics.Reset(station.Speed, station.MultiDecode);
-        _nativeRx = RunNativeReceiveAsync(executable, station, _nativeRxStop.Token);
+        _nativeRx = RunNativeReceiveAsync(executable, station, dialAlreadyConfirmed, _nativeRxStop.Token);
     }
 
-    private async Task RunNativeReceiveAsync(string executable, Js8StationSettings station, CancellationToken stop)
+    private async Task TuneNativeDialAsync(Js8StationSettings station, CancellationToken stop = default)
+    {
+        SetStatus("Setting the radio dial via CAT…");
+        await Task.Run(() =>
+        {
+            if (station.CatRadio == Js8CatRadio.IcomIc7610)
+            {
+                using var radio = new IcomIc7610(station);
+                radio.Tune(station.DialHz);
+            }
+            else
+            {
+                using var radio = new HamlibRig(station);
+                radio.Tune(station.DialHz);
+            }
+        }, stop);
+        stop.ThrowIfCancellationRequested();
+        _catRxUnconfirmed = false;
+        SetStatus($"CAT dial confirmed · {station.DialHz / 1_000_000m:0.000000} MHz");
+    }
+
+    private async Task RunNativeReceiveAsync(string executable, Js8StationSettings station, bool dialAlreadyConfirmed, CancellationToken stop)
     {
         int[] speeds = Js8LiveReceiver.ReceiveModes(station);
         var status = new Progress<string>(message =>
@@ -86,25 +154,8 @@ internal sealed partial class HfJs8View
         });
         try
         {
-            if (station.CatRadio is Js8CatRadio.IcomIc7610 or Js8CatRadio.Hamlib)
-            {
-                SetStatus("Setting the radio dial via CAT…");
-                await Task.Run(() =>
-                {
-                    if (station.CatRadio == Js8CatRadio.IcomIc7610)
-                    {
-                        using var radio = new IcomIc7610(station);
-                        radio.Tune(station.DialHz);
-                    }
-                    else
-                    {
-                        using var radio = new HamlibRig(station);
-                        radio.Tune(station.DialHz);
-                    }
-                }, stop);
-                stop.ThrowIfCancellationRequested();
-                _catRxUnconfirmed = false;
-            }
+            if (!dialAlreadyConfirmed && station.CatRadio is Js8CatRadio.IcomIc7610 or Js8CatRadio.Hamlib)
+                await TuneNativeDialAsync(station, stop);
             await Task.Run(() => Js8LiveReceiver.RunAsync(executable, station.Input, station.Speed, station.Offset,
                 status, level, decoded, stop, useClean: true, selection: station.ReceiveChannel, receiveModes: speeds), stop);
         }

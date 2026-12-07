@@ -9,10 +9,12 @@ namespace MeshCore.Windows.Preview;
 
 internal sealed class HamlibRig : IDisposable
 {
+    internal const int YaesuFt450Model = 1027;
     private const string Prompt = "Rig command: ";
     private static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(2);
     private static readonly Regex ModelRow = new(@"^\s*(\d+)\s{2,}(.+?)\s{2,}(.+?)\s+\S+\s{2,}\S+\s+RIG_MODEL_", RegexOptions.CultureInvariant);
     private readonly Js8StationSettings _station;
+    private readonly bool _tunerSession;
     private Process? _process;
 
     internal sealed record Model(int Id, string Name)
@@ -34,9 +36,12 @@ internal sealed class HamlibRig : IDisposable
             $"{match.Groups[2].Value} {match.Groups[3].Value}"))
         .OrderBy(model => model.Name, StringComparer.OrdinalIgnoreCase).ToArray();
 
-    internal HamlibRig(Js8StationSettings station, bool testDummy = false)
+    internal HamlibRig(Js8StationSettings station, bool testDummy = false, bool tunerSession = false)
     {
         _station = station;
+        _tunerSession = tunerSession;
+        if (tunerSession && station.HamlibModel != YaesuFt450Model)
+            throw new InvalidOperationException("Antenna tuning is available for the Yaesu FT-450.");
         if (!testDummy && station.HamlibModel < 1000)
             throw new InvalidOperationException("Select a physical Hamlib radio.");
         Open();
@@ -55,7 +60,8 @@ internal sealed class HamlibRig : IDisposable
         if (_station.CatPort.Length > 0) start.ArgumentList.Add($"--rig-file={_station.CatPort}");
         if (_station.CatBaud != 0) start.ArgumentList.Add($"--serial-speed={_station.CatBaud}");
         if (_station.DisableCatFlowControl) start.ArgumentList.Add("--set-conf=serial_handshake=None");
-        if (_station.Ptt == "CAT") start.ArgumentList.Add("--ptt-type=RIG");
+        if (_station.Ptt == "CAT" || _tunerSession) start.ArgumentList.Add("--ptt-type=RIG");
+        if (_tunerSession) start.ArgumentList.Add("--set-conf=cache_timeout=0");
 
         _process = Process.Start(start) ?? throw new IOException("Could not start Hamlib.");
         try
@@ -77,9 +83,58 @@ internal sealed class HamlibRig : IDisposable
         RequireDial(dialHz);
     }
 
+    internal bool TuneAntenna(CancellationToken stop)
+    {
+        if (!_tunerSession) throw new InvalidOperationException("Open a CAT tuner session before tuning.");
+        CheckTransmitDial(_station.DialHz);
+        stop.ThrowIfCancellationRequested();
+        Set("U TUNER 1");
+        return RunTunerCycle(
+            start: () => Set("U TUNER 2"),
+            isTransmitting: () => Value("t", "PTT") switch
+            {
+                "0" => false,
+                "1" => true,
+                _ => throw new IOException("Hamlib returned an unknown transmit state.")
+            },
+            abort: () =>
+            {
+                try { Set("U TUNER 0"); }
+                catch (Exception error) when (error is IOException or TimeoutException or InvalidOperationException or Win32Exception) { }
+                SetPtt(false);
+            }, stop);
+    }
+
+    internal static bool RunTunerCycle(Action start, Func<bool> isTransmitting, Action abort, CancellationToken stop)
+    {
+        stop.ThrowIfCancellationRequested();
+        try
+        {
+            // The radio controls the carrier. Wait for CAT to confirm RX before allowing JS8 TX.
+            start();
+            var elapsed = Stopwatch.StartNew();
+            bool sawCarrier = false;
+            while (elapsed.Elapsed < TimeSpan.FromSeconds(15))
+            {
+                stop.ThrowIfCancellationRequested();
+                bool transmitting = isTransmitting();
+                if (!transmitting && (sawCarrier || elapsed.Elapsed >= TimeSpan.FromSeconds(2)))
+                    return sawCarrier;
+                sawCarrier |= transmitting;
+                stop.WaitHandle.WaitOne(150);
+            }
+            throw new TimeoutException("The antenna tuner did not return to receive in time.");
+        }
+        catch
+        {
+            abort();
+            throw;
+        }
+    }
+
     internal void CheckTransmitDial(int dialHz)
     {
-        if (_station.Ptt == "CAT") RequirePtt("0");
+        if (_station.Ptt == "CAT" || _tunerSession) RequirePtt("0");
         if (Value("s", "Split") != "0")
             throw new InvalidOperationException("Turn Split off on the radio before transmitting with HFLink.");
         RequireDial(dialHz);

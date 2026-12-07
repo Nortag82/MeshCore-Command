@@ -66,7 +66,7 @@ internal sealed class HfJs8SettingsDialog : Form
         {
             if (station?.CatRadio == Js8CatRadio.IcomIc7610) rig.SelectedIndex = 2;
             else if (string.IsNullOrEmpty(station?.CatPort)) rig.SelectedIndex = 0;
-            else if (models.FirstOrDefault(model => model.Id == 1027) is { } ft450) rig.SelectedItem = ft450;
+            else if (models.FirstOrDefault(model => model.Id == HamlibRig.YaesuFt450Model) is { } ft450) rig.SelectedItem = ft450;
             else rig.SelectedIndex = 1;
         }
         ptt.SelectedItem = station?.Ptt;
