@@ -79,8 +79,12 @@ internal static class Js8CallChecks
         {
             var link = new HfLink(database);
             Check(link.Js8Settings().BroadcastSchedule is null && link.Js8CommandContacts().Count == 0, "Existing profiles default to standard JS8 with repeating off");
+            const string endpoint = "{0.0.0.00000000}.{01234567-89AB-CDEF-0123-456789ABCDEF}";
+            var catStation = new Js8StationSettings("M0ABC", "IO91", endpoint, endpoint, "RTS", "COM5", .2m, 0, 1500, false,
+                CatPort: "COM13", CatBaud: 38400, CatRadio: Js8CatRadio.Hamlib, HamlibModel: 1027);
+            Check(!catStation.DisableCatFlowControl, "Hamlib flow control defaults to the existing model configuration");
             link.SaveJs8Settings(new Js8LinkSettings(PublicGroup: "@GROUP/1", Relay: "G2XYZ", BroadcastSchedule: new(" on air ", 15), HeartbeatMinutes: 30,
-                ShowWaterfall: false, HideHeartbeats: true));
+                ShowWaterfall: false, HideHeartbeats: true, Station: catStation with { DisableCatFlowControl = true }));
             link.SetJs8CommandContact("g1xyz", enabled: true);
             link.SetJs8CommandContact("g2xyz", enabled: true);
             link.SetJs8CommandContact("G2XYZ", enabled: false);
@@ -111,6 +115,8 @@ internal static class Js8CallChecks
                 link.RecordJs8Received(incoming, HfMessageFormat.Js8Direct) is null, "Repeat receives and inbox refreshes deduplicate");
             await link.SubmitJs8Async("M0ABC", "G1XYZ", "HELLO", HfMessageFormat.Js8Direct, () => Task.CompletedTask);
             var reopened = new HfLink(database);
+            Check(reopened.Js8Settings().Station is { DisableCatFlowControl: true, CatPort: "COM13", Ptt: "RTS", SerialPort: "COM5" },
+                "CAT flow control persists across restarts independently of the PTT port");
             Check(reopened.Messages(1, [HfMessageFormat.Js8Direct]).Single().Status == HfStatus.Submitted &&
                 reopened.Messages(-1, [HfMessageFormat.Js8Public]).Count == 0,
                 "HFLink message tabs filter by format and preserve newest-first ordering");

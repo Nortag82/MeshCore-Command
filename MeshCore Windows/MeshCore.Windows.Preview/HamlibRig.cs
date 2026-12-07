@@ -54,6 +54,7 @@ internal sealed class HamlibRig : IDisposable
         start.ArgumentList.Add($"--model={_station.HamlibModel}");
         if (_station.CatPort.Length > 0) start.ArgumentList.Add($"--rig-file={_station.CatPort}");
         if (_station.CatBaud != 0) start.ArgumentList.Add($"--serial-speed={_station.CatBaud}");
+        if (_station.DisableCatFlowControl) start.ArgumentList.Add("--set-conf=serial_handshake=None");
         if (_station.Ptt == "CAT") start.ArgumentList.Add("--ptt-type=RIG");
 
         _process = Process.Start(start) ?? throw new IOException("Could not start Hamlib.");

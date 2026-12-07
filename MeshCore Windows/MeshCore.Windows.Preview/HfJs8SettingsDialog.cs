@@ -77,12 +77,18 @@ internal sealed class HfJs8SettingsDialog : Form
         var cat = new ComboBox { DropDownStyle = ComboBoxStyle.DropDown, Text = station?.CatPort ?? "" };
         cat.Items.AddRange(serial.Items.Cast<object>().ToArray());
         var baud = Choices([]);
+        var noCatFlowControl = new CheckBox
+        {
+            Name = "hfLinkDisableCatFlowControl", Text = "Disable RTS/CTS handshaking",
+            Checked = station?.DisableCatFlowControl == true, AutoSize = true
+        };
         const string modelBaud = "Radio default";
         var address = new NumericUpDown { Hexadecimal = true, Minimum = 1, Maximum = 0xEF, Value = station?.CiVAddress ?? 0x98 };
         void UpdateCatControls()
         {
             bool icom = rig.SelectedIndex == 2, hamlib = rig.SelectedItem is HamlibRig.Model;
             cat.Enabled = baud.Enabled = rig.SelectedIndex != 0;
+            noCatFlowControl.Enabled = hamlib;
             address.Enabled = icom;
             object previousBaud = baud.SelectedItem ?? (station?.CatRadio == Js8CatRadio.Hamlib && station.CatBaud == 0
                 ? modelBaud : station?.CatBaud ?? 4800);
@@ -138,7 +144,7 @@ internal sealed class HfJs8SettingsDialog : Form
             ("Station callsign", call), ("Maidenhead locator", grid), ("Radio audio input", input),
             ("Receive audio channel", receiveChannel), ("Radio audio output", output),
             ("PTT method", ptt), ("PTT COM port", serial), ("CAT radio", rig), ("CAT COM port", cat),
-            ("CAT baud rate", baud), ("Icom CI-V address (hex)", address),
+            ("CAT baud rate", baud), ("CAT flow control", noCatFlowControl), ("Icom CI-V address (hex)", address),
             ("JS8Call band", band), ("Dial frequency (MHz)", dial), ("PTT delay (seconds)", delay), ("JS8 transmit speed", speed), ("Simultaneous receive", multiDecode),
             ("Transmit audio offset (Hz)", offset), ("Public group", group), ("Inbox relay callsign", relay), ("Automatic replies", auto),
             ("CQ auto-reply", cq), ("Station info (sent over HF)", info), ("Heartbeat retry", retry), ("Command auto speed", autoSpeed),
@@ -185,7 +191,8 @@ internal sealed class HfJs8SettingsDialog : Form
                         station?.TxAudioAttenuationDb ?? 0, info.Text,
                         model is not null ? Js8CatRadio.Hamlib : rig.SelectedIndex == 2 ? Js8CatRadio.IcomIc7610 : Js8CatRadio.YaesuFt450,
                         (int)address.Value,
-                        (HfReceiveChannel)receiveChannel.SelectedIndex, model?.Id ?? 0, autoSpeed.Checked, multiDecode.Checked) }).Validate();
+                        (HfReceiveChannel)receiveChannel.SelectedIndex, model?.Id ?? 0, autoSpeed.Checked, multiDecode.Checked,
+                        DisableCatFlowControl: model is not null && noCatFlowControl.Checked) }).Validate();
                 ReplyToCq = cq.Checked;
                 DialogResult = DialogResult.OK;
             }

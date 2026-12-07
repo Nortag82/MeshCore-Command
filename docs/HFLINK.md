@@ -27,7 +27,7 @@ HFLink sets the dial and USB-D1 (FIL1) when the modem starts and when you change
 
 ### Other radios with Hamlib
 
-Select your radio model under **HFLink → Settings → CAT radio**. The list comes from the Hamlib version bundled with MeshCore Command, which also provides many of the models in JS8Call. Type the manufacturer or model to jump to a match. Select the Windows CAT COM port and use **Radio default** for the baud rate, or choose the rate configured on the rig. Choose **CAT** for models that support CAT PTT, or configure VOX, RTS or DTR for your interface.
+Select your radio model under **HFLink → Settings → CAT radio**. The list comes from the Hamlib version bundled with MeshCore Command, which also provides many of the models in JS8Call. Type the manufacturer or model to jump to a match. Select the Windows CAT COM port and use **Radio default** for the baud rate, or choose the rate configured on the rig. Choose **CAT** for models that support CAT PTT, or configure VOX, RTS or DTR for your interface. For a Hamlib rig using a serial cable without RTS/CTS handshaking, select **CAT flow control → Disable RTS/CTS handshaking**. On a Yaesu FT-450 using a three-wire CAT cable, also set the radio’s **CAT RTS** to **DISABLE**. This setting is separate from RTS or DTR PTT on a different COM port.
 
 HFLink changes the dial over CAT and checks the radio’s frequency before sending. Set USB or the appropriate USB data mode and audio routing on the radio. Hamlib models are exposed here for serial COM connections. Check each model’s capabilities for CAT PTT and split readback. [Hamlib supported radios](https://github.com/Hamlib/Hamlib/wiki/Supported-Radios) · [Bundled Hamlib 4.7.2 and source](https://github.com/Hamlib/Hamlib/releases/tag/4.7.2)
 
