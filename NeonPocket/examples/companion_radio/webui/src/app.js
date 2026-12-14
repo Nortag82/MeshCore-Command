@@ -1670,6 +1670,8 @@ $("message-menu-contact").addEventListener("click", async () => {
   if(value===null || !value.trim())return;
   try {
     const parsed=parseContactCard(value), key=hex(parsed.publicKey), radio=connection;
+    if (parsed.type && parsed.type !== 1) throw Error('This link is for a node other than a chat contact. Add it from Contacts.');
+    if (key === hex(state.self?.publicKey)) throw Error('This contact link belongs to your connected radio.');
     if(!confirm(`Import the contact with public key:\n\n${key}\n\nA channel message does not prove this is “${sender}”. Verify the key with them through a trusted method. Continue?`))return;
     toast('Importing contact card…');
     const contact=await exclusive(()=>importContactCard(radio,parsed,{canContinue:()=>state.connected&&connection===radio,newAdvertCode:Constants.PushCodes.NewAdvert}));

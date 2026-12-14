@@ -1,4 +1,5 @@
 import {sendFloodMessage} from './flood-message.js';
+import {importContactCard, parseContactLink} from './channel-contact.js';
 import {requestTelemetry} from './telemetry-request.js';
 import {decodeTelemetry,renderTelemetry,renderStatus} from './telemetry.js';
 export function formatContactRole(type){return ({1:'Chat',2:'Repeater',3:'Room',4:'Sensor'})[type]||`Node ${type||'?'}`;}
@@ -82,6 +83,64 @@ export function createContactsTools({state,getConnection,exclusive,toast,hex,ref
    if(known){const tag=document.createElement('small');tag.textContent='In contacts';row.append(tag)}else{const button=document.createElement('button');button.type='button';button.className='secondary-button';button.textContent='Add';button.onclick=()=>run(async()=>{if(!state.connected)throw Error('Connect the radio first.');if(state.contacts.some(c=>hex(c.publicKey)===key)){renderDiscovery();return}button.disabled=true;try{await exclusive(async()=>{if(state.contacts.some(c=>hex(c.publicKey)===key))return;await getConnection().addOrUpdateContact(result.key,result.type,0,255,new Uint8Array(64),`${formatContactRole(result.type)} ${key.slice(0,8)}`,0,0,0);await refreshContacts()});render();renderDiscovery();toast('Contact added. Its name will update when it advertises.')}finally{button.disabled=false}});row.append(button)}list.append(row);
   }
  }
+ const linkDialog = $('contact-link-dialog'), linkInput = $('contact-link-input');
+ const linkSave = $('contact-link-save'), linkClose = $('contact-link-close'), linkStatus = $('contact-link-status');
+ let linkImporting = false;
+ function previewContactLink() {
+  $('contact-link-preview').hidden = true;
+  linkSave.disabled = true;
+  linkStatus.textContent = '';
+  if (!linkInput.value.trim()) return null;
+  try {
+   const parsed = parseContactLink(linkInput.value);
+   const key = hex(parsed.publicKey);
+   $('contact-link-name').textContent = `${parsed.name} · ${formatContactRole(parsed.type)}`;
+   $('contact-link-key').textContent = key;
+   $('contact-link-preview').hidden = false;
+   if (!state.connected || !state.self?.publicKey) throw Error('Connect your radio before adding a contact.');
+   if (key === hex(state.self.publicKey)) throw Error('This contact link belongs to your connected radio.');
+   linkSave.disabled = false;
+   return parsed;
+  } catch (error) {
+   linkStatus.textContent = error.message;
+   return null;
+  }
+ }
+ $('contacts-add-link').onclick = () => {
+  linkInput.value = '';
+  previewContactLink();
+  linkDialog.showModal();
+ };
+ linkInput.addEventListener('input', previewContactLink);
+ linkClose.onclick = () => linkDialog.close();
+ linkDialog.addEventListener('cancel', event => { if (linkImporting) event.preventDefault(); });
+ $('contact-link-form').onsubmit = async event => {
+  event.preventDefault();
+  if (linkImporting) return;
+  const parsed = previewContactLink();
+  if (!parsed) return;
+  const radio = getConnection(), identity = hex(state.self.publicKey);
+  const canContinue = () => state.connected && getConnection() === radio && hex(state.self?.publicKey) === identity;
+  linkImporting = linkInput.disabled = linkSave.disabled = linkClose.disabled = true;
+  linkStatus.textContent = 'Saving and checking the contact on your radio…';
+  try {
+   await exclusive(async () => {
+    await importContactCard(radio, parsed, {canContinue});
+    if (!canContinue()) throw Error('Radio connection changed. Check Contacts before retrying.');
+    await refreshContacts();
+    if (!canContinue()) throw Error('Radio connection changed. Check Contacts before retrying.');
+   });
+   selected = hex(parsed.publicKey);
+   $('contacts-search').value = '';
+   log('Contact is saved on this radio.');
+   render();
+   linkDialog.close();
+  } catch (error) {
+   linkStatus.textContent = error?.message || 'Could not save the contact.';
+  } finally {
+   linkImporting = linkInput.disabled = linkSave.disabled = linkClose.disabled = false;
+  }
+ };
  $('contacts-search').addEventListener('input',()=>{render();renderDiscovery()});
  $('contacts-discover').onclick=()=>run(async()=>{
   if(!state.connected)throw Error('Connect the radio first.');if(scan?.active)return;

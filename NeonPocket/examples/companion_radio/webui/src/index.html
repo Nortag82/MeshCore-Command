@@ -151,7 +151,7 @@ SOFTWARE.
       </section>
 
       <section class="screen" data-screen="contacts">
-        <div class="section-head page-head"><div><p class="eyebrow">MESHCORE</p><h2>Contacts</h2><p>Search discovered contacts and inspect their saved routes.</p></div><div class="action-buttons"><button class="primary-button" id="contacts-discover" type="button">Discover contacts</button><button class="secondary-button" id="contacts-refresh" type="button">Refresh</button></div></div>
+        <div class="section-head page-head"><div><p class="eyebrow">MESHCORE</p><h2>Contacts</h2><p>Search discovered contacts and inspect their saved routes.</p></div><div class="action-buttons"><button class="primary-button" id="contacts-add-link" type="button">Add from link…</button><button class="secondary-button" id="contacts-discover" type="button">Discover contacts</button><button class="secondary-button" id="contacts-refresh" type="button">Refresh</button></div></div>
         <div class="contacts-layout"><section class="card contacts-list-panel"><label for="contacts-search">Search contacts</label><input class="contact-search" id="contacts-search" type="search" placeholder="Name, public key or role" autocomplete="off"><div id="contacts-discovery" class="discovery-box" hidden><strong>Nearby discovery</strong><p id="contacts-discovery-status" aria-live="polite"></p><div id="contacts-discovery-results"></div><small>Search reaches nearby repeaters and sensors only. Chat users and rooms usually appear when they advertise. Results are not identity verified.</small></div><div id="contacts-count" class="quiet"></div><div id="contacts-list" class="contacts-list"><p class="empty-state">Contacts appear after sync.</p></div></section>
         <section class="card contact-detail"><h3 id="contact-title">Choose a contact</h3><p id="contact-meta">Select a contact to see its details and tools.</p><p id="contact-key" class="contact-key"></p><div class="action-buttons"><button class="primary-button" id="contact-message" type="button">Message</button><button class="secondary-button" id="contact-ping" type="button">Ping</button><button class="secondary-button" id="contact-trace" type="button">Trace route</button><button class="secondary-button" id="contact-status" type="button">Request status</button><button class="secondary-button" id="contact-telemetry" type="button">Telemetry</button><button class="secondary-button" id="contact-reset" type="button">Reset saved path</button><button class="secondary-button" id="contact-copy" type="button">Copy public key</button><button class="secondary-button danger-button" id="contact-remove" type="button">Remove contact</button></div><p><small>Chat ping sends the word “ping” to the contact and waits for its delivery acknowledgement. Repeater ping checks a direct radio hop. Tracing checks repeaters in a known single-byte path; it does not confirm the final chat contact received anything. Status and telemetry depend on the node and its permissions.</small></p><h4>Tool results</h4><div id="contact-telemetry-view" hidden aria-live="polite"></div><pre id="contact-results" class="repeat-log" aria-live="polite">Select a contact to begin.</pre></section></div>
       </section>
@@ -359,6 +359,24 @@ SOFTWARE.
       </section>
     </main>
   </div>
+
+  <dialog class="network-dialog" id="contact-link-dialog" aria-labelledby="contact-link-title">
+    <form id="contact-link-form">
+      <h2 id="contact-link-title">Add contact from link</h2>
+      <label for="contact-link-input">MeshCore contact link</label>
+      <input id="contact-link-input" type="text" required maxlength="2048" autocomplete="off" spellcheck="false" placeholder="meshcore://contact/add?…" autofocus>
+      <div id="contact-link-preview" hidden>
+        <strong id="contact-link-name"></strong>
+        <p class="contact-key" id="contact-link-key"></p>
+        <p class="quiet">Verify this public key with the sender before adding the contact.</p>
+      </div>
+      <p id="contact-link-status" role="status"></p>
+      <div class="action-buttons">
+        <button class="primary-button" id="contact-link-save" type="submit" disabled>Add contact</button>
+        <button class="secondary-button" id="contact-link-close" type="button">Close</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog class="network-dialog" id="channel-path-dialog" aria-labelledby="channel-path-title">
     <form method="dialog">

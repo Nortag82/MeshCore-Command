@@ -834,6 +834,46 @@ internal sealed class PreviewWindow : Form
                                     Environment.ExitCode = 1;
                                 }
                             }
+                            if (_integrationIp is null && Environment.ExitCode == 0)
+                            {
+                                string startedImport = await _web.CoreWebView2.ExecuteScriptAsync("""
+                                    (() => {
+                                        const frame = document.querySelector('iframe');
+                                        const doc = frame.contentDocument;
+                                        doc.querySelector('button[data-view=contacts]').click();
+                                        doc.getElementById('contacts-add-link').click();
+                                        const input = doc.getElementById('contact-link-input');
+                                        input.value = 'meshcore://contact/add?name=Radio%20Link%20Test&public_key=' + '9c'.repeat(32) + '&type=1';
+                                        input.dispatchEvent(new frame.contentWindow.Event('input'));
+                                        const save = doc.getElementById('contact-link-save');
+                                        if (save.disabled || !doc.getElementById('contact-link-name').textContent.includes('Radio Link Test'))
+                                            return false;
+                                        save.click();
+                                        return true;
+                                    })()
+                                    """);
+                                string imported = "false";
+                                if (startedImport == "true")
+                                {
+                                    for (int i = 0; i < 50 && imported != "true"; i++)
+                                    {
+                                        imported = await _web.CoreWebView2.ExecuteScriptAsync("""
+                                            (() => {
+                                                const doc = document.querySelector('iframe').contentDocument;
+                                                return !doc.getElementById('contact-link-dialog').open &&
+                                                    doc.getElementById('contact-title').textContent === 'Radio Link Test' &&
+                                                    doc.getElementById('contact-key').textContent === '9c'.repeat(32);
+                                            })()
+                                            """);
+                                        if (imported != "true") await Task.Delay(100);
+                                    }
+                                }
+                                if (imported != "true")
+                                {
+                                    Console.Error.WriteLine("Contact link import check failed.");
+                                    Environment.ExitCode = 1;
+                                }
+                            }
                             if (_integrationIp is null && !_seedHistory && Environment.ExitCode == 0)
                             {
                                 string preserved = await _web.CoreWebView2.ExecuteScriptAsync("localStorage.getItem('mcc-profile-secure-test')==='synthetic-secret-reference' && localStorage.getItem('mcc-profile-map-test')==='synthetic-map'");
@@ -1998,6 +2038,7 @@ internal sealed class SyntheticBoard(string message, Func<bool>? canDeliver = nu
     private static readonly byte[] ChannelKey = Convert.FromHexString("8b3387e9c5cdea6ac9e5edbaa115cd72");
     private const byte ChannelPathLength = 0x42;
     private bool _messageSent;
+    private byte[]? _importedContact;
 
     private static byte[] CaptureChannelPacket(uint timestamp, byte[] text)
     {
@@ -2032,7 +2073,16 @@ internal sealed class SyntheticBoard(string message, Func<bool>? canDeliver = nu
             case 22:
                 writer.Write((byte)13); writer.Write((byte)3); writer.Write(new byte[6]); writer.Write(new byte[12]); writer.Write(Encoding.UTF8.GetBytes("Synthetic\0")); break;
             case 5: writer.Write((byte)9); writer.Write((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds()); break;
-            case 4: writer.Write((byte)4); writer.Write((uint)0); break;
+            case 4:
+                if (_importedContact is { } contact)
+                {
+                    Received.Enqueue([2, 1, 0, 0, 0]);
+                    Received.Enqueue(contact);
+                }
+                writer.Write((byte)4); writer.Write((uint)0); break;
+            case 9 when request.Length == 144:
+                _importedContact = [3, .. request.AsSpan(1), 0, 0, 0, 0];
+                writer.Write((byte)0); break;
             case 20: writer.Write((byte)12); writer.Write((ushort)4000); break;
             case 31 when request.Length > 1 && request[1] == 0:
                 writer.Write((byte)18); writer.Write((byte)0); var name = new byte[32]; Encoding.UTF8.GetBytes("Public").CopyTo(name, 0); writer.Write(name); writer.Write(ChannelKey); break;

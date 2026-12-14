@@ -7,8 +7,30 @@ export function channelSender(message) {
  return match ? match[1].trim() : '';
 }
 
-// MeshCore business cards contain a signed advert packet, not just a name or public key.
+const encoder = new TextEncoder();
+
+export function parseContactLink(value) {
+ const input = String(value ?? '').trim();
+ if (input.length > 2048 || !/^meshcore:\/\/contact\/add\?/i.test(input) || /[\x00-\x1f\x7f#]/.test(input))
+  throw Error('Paste a MeshCore contact link beginning with meshcore://contact/add.');
+ const url = new URL(input);
+ const fields = ['name', 'public_key', 'type'];
+ if (!fields.every(field => url.searchParams.getAll(field).length === 1))
+  throw Error('The link must contain one name, public key and contact type.');
+ const name = url.searchParams.get('name');
+ const key = url.searchParams.get('public_key');
+ const type = url.searchParams.get('type');
+ if (!name.trim() || /[\x00-\x1f\x7f-\x9f\u2028\u2029\ufffd]/u.test(name) || encoder.encode(name).length > 31)
+  throw Error('The contact name must fit in 31 UTF-8 bytes and contain no control characters.');
+ if (!/^[0-9a-f]{64}$/i.test(key) || /^0+$/.test(key))
+  throw Error('The contact link must contain a non-zero 32-byte public key.');
+ if (!/^[1-4]$/.test(type)) throw Error('The contact type must be Companion, Repeater, Room Server or Sensor.');
+ return {name, type: Number(type), publicKey: Uint8Array.from(key.match(/../g), pair => parseInt(pair, 16))};
+}
+
+// Legacy MeshCore business cards contain a signed advert packet.
 export function parseContactCard(value) {
+ if (/^meshcore:\/\/contact\/add\?/i.test(String(value ?? '').trim())) return parseContactLink(value);
  const match = /^meshcore:\/\/([0-9a-f]+)$/i.exec(String(value || '').trim());
  if (!match || match[1].length % 2 || match[1].length > 350) throw Error('Enter a MeshCore contact link, not a channel invite.');
  const card = Uint8Array.from(match[1].match(/../g), pair => parseInt(pair, 16));
@@ -26,6 +48,23 @@ const sameKey = (a,b) => a instanceof Uint8Array && a.length === b.length && a.e
 
 export async function importContactCard(radio, parsed, {canContinue, newAdvertCode, wait = ms => new Promise(resolve => setTimeout(resolve,ms))}) {
  if (!canContinue()) throw Error('Connect the radio first.');
+ if (!parsed.card) {
+  const findContact = async () => {
+   const contacts = await radio.getContacts();
+   if (!canContinue()) throw Error('Radio connection changed. Check Contacts before retrying.');
+   return contacts.find(contact => sameKey(contact.publicKey, parsed.publicKey));
+  };
+  const existing = await findContact();
+  if (existing) return existing;
+  try {
+   await radio.addOrUpdateContact(parsed.publicKey, parsed.type, 0, 255, new Uint8Array(64), parsed.name, 0, 0, 0);
+  } catch (error) {
+   throw Error(error?.message || 'The radio rejected the contact. Check its available contact capacity.');
+  }
+  const saved = await findContact();
+  if (!saved || saved.type !== parsed.type) throw Error('The radio did not confirm the new contact.');
+  return saved;
+ }
  let discovered = null;
  const onAdvert = contact => { if (sameKey(contact?.publicKey,parsed.publicKey)) discovered = contact; };
  radio.on(newAdvertCode,onAdvert);

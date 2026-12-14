@@ -1,7 +1,45 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
-import {channelSender,parseContactCard,importContactCard} from './src/channel-contact.js';
+import {channelSender,parseContactCard,parseContactLink,importContactCard} from './src/channel-contact.js';
+
+const example = 'meshcore://contact/add?name=Colintraive&public_key=fbf55adb05f437d7ce4b96680ab697143a63d9c26bbed1c56794066f78629c31&type=1';
+test('imports official contact links and decodes names and contact types', () => {
+ const parsed = parseContactLink(example);
+ assert.equal(parsed.name, 'Colintraive');
+ assert.equal(parsed.type, 1);
+ assert.equal(Buffer.from(parsed.publicKey).toString('hex'), new URL(example).searchParams.get('public_key'));
+ assert.deepEqual(parseContactCard(example), parsed);
+ for (const type of [2, 3, 4]) {
+  const url = new URL(example);
+  url.searchParams.set('name', 'Café Station');
+  url.searchParams.set('type', String(type));
+  assert.deepEqual(parseContactLink(url.href), {...parsed, name: 'Café Station', type});
+ }
+ for (const bad of [example + '&type=2', example.replace('Colintraive', '%00'), example.replace('Colintraive', 'é'.repeat(16)),
+   example.replace('type=1', 'type=0'), example.replace('contact/add', 'channel/add'), example.replace(/public_key=[^&]+/, 'public_key=' + '0'.repeat(64))])
+  assert.throws(() => parseContactLink(bad));
+});
+test('adds a contact from a link with an unknown route and preserves an existing key', async () => {
+ const parsed = parseContactLink(example);
+ let contacts = [], writes = 0;
+ const radio = {
+  getContacts: async () => contacts,
+  addOrUpdateContact: async (...args) => {
+   writes++;
+   assert.deepEqual(args, [parsed.publicKey, 1, 0, 255, new Uint8Array(64), 'Colintraive', 0, 0, 0]);
+   contacts = [{publicKey: parsed.publicKey, type: 1, advName: parsed.name}];
+  }
+ };
+ assert.equal(await importContactCard(radio, parsed, {canContinue: () => true}), contacts[0]);
+ const existing = {...contacts[0], advName: 'Saved name', outPathLen: 2};
+ contacts = [existing];
+ assert.equal(await importContactCard(radio, parsed, {canContinue: () => true}), existing);
+ assert.equal(writes, 1);
+ let checks = 0;
+ await assert.rejects(importContactCard(radio, parsed, {canContinue: () => ++checks === 1}), /connection changed/);
+ assert.equal(writes, 1);
+});
 
 function card() { const b=new Uint8Array(103); b[0]=0x11; b[1]=0; b.fill(7,2,34); return `meshcore://${Buffer.from(b).toString('hex')}`; }
 test('channel sender is display text, not a contact identity',()=>{
