@@ -360,6 +360,27 @@ SOFTWARE.
     </main>
   </div>
 
+  <dialog class="monitor-voltage-dialog" id="monitor-voltage-dialog" aria-labelledby="monitor-voltage-title">
+    <header class="monitor-voltage-dialog-head">
+      <div>
+        <h2 id="monitor-voltage-title">Repeater voltage</h2>
+        <p id="monitor-voltage-summary" aria-live="polite"></p>
+      </div>
+      <div class="monitor-voltage-controls">
+        <label for="monitor-voltage-range">Time range</label>
+        <select id="monitor-voltage-range">
+          <option value="months">6 months</option>
+          <option value="30">30 days</option>
+          <option value="7" selected>1 week</option>
+          <option value="3">3 days</option>
+          <option value="1">1 day</option>
+        </select>
+        <form method="dialog"><button type="submit" class="secondary-button">Close</button></form>
+      </div>
+    </header>
+    <div class="monitor-voltage-plot" id="monitor-voltage-plot"></div>
+  </dialog>
+
   <dialog class="network-dialog" id="contact-link-dialog" aria-labelledby="contact-link-title">
     <form id="contact-link-form">
       <h2 id="contact-link-title">Add contact from link</h2>
