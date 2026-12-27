@@ -4,7 +4,8 @@ import {captureRadioBackup,restoreRadioBackup,validateRadioBackup} from './radio
 import {createSettingsLocationMap} from './settings-location-map.js';
 import {setRadioLocation} from './radio-location.js';
 import {rebootLocalRadio} from './radio-reboot.js';
-import {channelSender,parseContactCard,importContactCard} from './channel-contact.js';
+import {channelMessageParts,channelSender,parseContactCard,importContactCard} from './channel-contact.js';
+import {createMessageTable,createMessageRow} from './message-table.js';
 import {channelTypeLabels, describeChannel, publicChannelSecret, hashtagChannelSecret, parseChannelSecret,
   parseChannelInvite, channelShareDetails} from './channel-details.js';
 import {sendFloodMessage} from './flood-message.js';
@@ -1079,6 +1080,7 @@ function renderNearbyBars() {
 let messageTab = "direct";
 const recentAcks = [];
 let renderedMessageKey = null;
+let messageTable = null;
 const MESSAGE_PAGE_SIZE = 100;
 let renderedMessageLimit = MESSAGE_PAGE_SIZE;
 let loadingOlderMessages = false;
@@ -1092,7 +1094,7 @@ function renderChannelPath(message) {
   if (path?.length) {
     text("channel-path-summary", "Repeaters in the order recorded by the packet. Names come from your contact list.");
     for (const hash of path) hops.append(element("li", "", `${describeRepeaterHop(hash, state.contacts)} · ${hash.toUpperCase()}`));
-  } else if (Number.isInteger(message.pathLen) && message.pathLen >= 0 && message.pathLen <= 128 && (message.pathLen & 63) === 0) {
+  } else if (receivedHopCount(message) === 0) {
     text("channel-path-summary", "Your radio received this message without a repeater hop.");
   } else {
     text("channel-path-summary", "No repeater IDs were captured for this message. " + messageRouteDetails(message));
@@ -1105,12 +1107,15 @@ function showChannelPath(message) {
   $("channel-path-dialog").showModal();
 }
 
+function receivedHopCount(message) {
+  const length = message.pathLen;
+  return message.direction === 'in' && Number.isInteger(length) && length >= 0 && length < 255 ? length & 63 : null;
+}
+
 function messageRouteDetails(message) {
-  let hops = "Hops: not reported";
-  if (message.direction === "in" && Number.isInteger(message.pathLen) && message.pathLen >= 0 && message.pathLen <= 255) {
-    if (message.pathLen === 255) hops = "Direct route · hops not reported";
-    else { const count = message.pathLen & 63; hops = `Hops: ${count}`; }
-  }
+  const count = receivedHopCount(message);
+  const direct = message.direction === 'in' ? message.pathLen === 255 : message.routeType === 'direct';
+  const hops = direct ? 'Direct route · hops not reported' : count === null ? 'Hops not reported' : `${count} ${count === 1 ? 'hop' : 'hops'}`;
   let region = "Region: not reported";
   if (message.direction === "out" && message.routeType === "direct") region = "Region: not used (direct route)";
   else if (message.direction === "out" && message.routeType === "flood" && message.floodRegion) region = `Region: ${message.floodRegion}`;
@@ -1127,7 +1132,7 @@ function renderMessages() {
     badge.hidden = count === 0;
     $(`messages-${tab}`).setAttribute("aria-label", `${tab === "direct" ? "Direct messages" : tab === "channels" ? "Channels" : "Rooms"}${count ? `, ${count} unread` : ", no unread"}`);
   }
-  // Rebuilding conversation lists and message bubbles is unnecessary off-screen.
+  // Rebuilding conversation lists and message rows is unnecessary off-screen.
   if (state.view !== "messages" || document.hidden || window.__MCC_BOARD_ACTIVE === false) return;
   const messagesByKey = new Map();
   for (const item of state.messages) {
@@ -1215,7 +1220,7 @@ function renderMessages() {
   muteButton.setAttribute("aria-pressed", String(Boolean(muted)));
   muteButton.title = "Mute notifications and unread badges; messages and word matches are still saved.";
   text("conversation-avatar", display?.avatar || "#");
-  const list = $("message-list");
+  const list = $('message-list');
   const allMessages = [...(messagesByKey.get(state.selected) || [])];
   sortRoomMessages(allMessages, state.selected);
   const conversationChanged = renderedMessageKey !== state.selected;
@@ -1224,75 +1229,117 @@ function renderMessages() {
   const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
   const selection = window.getSelection();
   const selecting = selection && !selection.isCollapsed && list.contains(selection.anchorNode);
-  if (conversationChanged) { list.replaceChildren(); renderedMessageKey = state.selected; }
-  const existing = new Map([...list.querySelectorAll(':scope > .bubble')].map(b => [b.dataset.messageId, b]));
-  const wanted = new Set(messages.map(message => String(message.id)));
-  for (const child of [...list.children]) if (!child.classList.contains('bubble') || !wanted.has(child.dataset.messageId)) child.remove();
-  let olderButton = null;
-  if (allMessages.length > messages.length) {
-    olderButton = element('button', 'load-older-messages', `Load earlier messages (${allMessages.length - messages.length} remaining)`);
-    olderButton.type = 'button';
-    olderButton.addEventListener('click', () => {
-      const previousHeight = list.scrollHeight, previousTop = list.scrollTop;
-      renderedMessageLimit += MESSAGE_PAGE_SIZE;
-      loadingOlderMessages = true;
-      try { renderMessages(); } finally { loadingOlderMessages = false; }
-      requestAnimationFrame(() => { list.scrollTop = previousTop + list.scrollHeight - previousHeight; });
-    });
-    list.prepend(olderButton);
+  if (conversationChanged) {
+    list.replaceChildren();
+    messageTable = null;
+    renderedMessageKey = state.selected;
   }
-  if (!messages.length && !list.children.length) list.append(element("div", "welcome-bubble", info ? `No messages with ${info.name} yet.` : "Select a channel or contact to start talking across the mesh."));
-  let next = olderButton ? olderButton.nextElementSibling : list.firstElementChild;
-  for (const message of messages) {
-    let bubble = existing.get(String(message.id));
-    if (!bubble) {
-      bubble = element("article", "bubble"); bubble.dataset.messageId = String(message.id);
-      bubble.append(element("p", "message-body"), element("small", "message-meta"), element("small", "message-delivered"), element("small", "message-route"));
-      const viewPath = element("button", "message-view-path", "View path");
-      viewPath.type = "button";
-      viewPath.addEventListener("click", () => showChannelPath(bubble._message));
-      bubble.append(viewPath);
-      const markRead = element("button", "message-mark-read", "Mark read");
-      markRead.type = "button";
-      markRead.addEventListener("click", () => {
-        bubble.focus({preventScroll: true});
-        markMessagesRead(bubble._message.key, bubble._message.id);
+  let olderButton = list.querySelector('.load-older-messages');
+  const remaining = allMessages.length - messages.length;
+  if (remaining > 0) {
+    if (!olderButton) {
+      olderButton = element('button', 'load-older-messages');
+      olderButton.type = 'button';
+      olderButton.addEventListener('click', () => {
+        const previousHeight = list.scrollHeight, previousTop = list.scrollTop;
+        renderedMessageLimit += MESSAGE_PAGE_SIZE;
+        loadingOlderMessages = true;
+        try { renderMessages(); } finally { loadingOlderMessages = false; }
+        requestAnimationFrame(() => { list.scrollTop = previousTop + list.scrollHeight - previousHeight; });
       });
-      bubble.tabIndex = -1;
-      const unreadMarker = element("div", "message-unread-marker");
-      unreadMarker.append(element("strong", "", "Unread"), markRead);
-      bubble.prepend(unreadMarker);
-      bubble.addEventListener("contextmenu", (event) => openMessageMenu(event, bubble._message));
+      list.prepend(olderButton);
     }
-    bubble._message = message;
-    bubble.className = `bubble ${message.direction === "out" ? "out" : "in"} ${message.status === "failed" ? "failed" : ""}`;
-    const unread = message.direction === "in" && message.unread && !muted;
-    bubble.classList.toggle("unread", Boolean(unread));
-    bubble.querySelector(".message-unread-marker").hidden = !unread;
-    let author = bubble.querySelector('.room-author');
-    if (message.authorPrefix) {
-      const name = roomAuthor(message.authorPrefix);
-      if (!author) { author = element('strong', 'room-author'); bubble.prepend(author); }
-      if (author.textContent !== name) author.textContent = name;
-    } else if (author) author.remove();
-    const body = bubble.querySelector('.message-body');
-    if (body.textContent !== message.text) body.textContent = message.text;
-    const status = message.direction === "out" ? (message.status === "delivered" ? "" : message.status === "queued" ? (message.key.startsWith("ch:") ? " · Queued · no delivery confirmation" : " · Queued · awaiting confirmation") : ` · ${message.status}`) : Number.isFinite(message.snr) ? ` · SNR ${message.snr.toFixed(1)}` : "";
-    const meta = bubble.querySelector('.message-meta'), metaText = `${formatClock(message.timestamp)}${status}`;
-    if (meta.textContent !== metaText) meta.textContent = metaText;
-    const delivered = bubble.querySelector('.message-delivered');
-    delivered.hidden = !(message.direction === "out" && !message.key.startsWith("ch:") && message.status === "delivered");
-    const deliveryText = message.key.startsWith("room:") ? "✓ Delivered to room server" : "✓ Delivered";
-    if (delivered.textContent !== deliveryText) delivered.textContent = deliveryText;
-    const route = bubble.querySelector('.message-route'), routeText = messageRouteDetails(message);
-    if (route.textContent !== routeText) route.textContent = routeText;
-    bubble.querySelector(".message-view-path").hidden = message.direction !== "in" || !message.key.startsWith("ch:");
-    if (bubble !== next) list.insertBefore(bubble, next);
-    next = bubble.nextElementSibling;
+    olderButton.textContent = `Load earlier messages (${remaining} remaining)`;
+  } else olderButton?.remove();
+
+  if (!messages.length) {
+    messageTable = null;
+    list.replaceChildren(element('p', 'empty-state', display ? `No messages with ${display.name} yet.` : 'Select a conversation to start messaging.'));
+  } else {
+    if (!messageTable) {
+      list.querySelector('.empty-state')?.remove();
+      messageTable = createMessageTable('Conversation history', ['time', 'from', 'body', 'snr', 'route', 'status']);
+      list.append(messageTable.table);
+    }
+    const {body} = messageTable;
+    const existing = new Map([...body.rows].map(row => [row.dataset.messageId, row]));
+    const wanted = new Set(messages.map(message => String(message.id)));
+    for (const [id, row] of existing) if (!wanted.has(id)) row.remove();
+    let next = body.firstElementChild;
+    for (const message of messages) {
+      const row = existing.get(String(message.id)) || newConversationRow(message.id);
+      updateConversationRow(row, message, display?.name, muted);
+      if (row !== next) body.insertBefore(row, next);
+      next = row.nextElementSibling;
+    }
   }
   if (!loadingOlderMessages && (conversationChanged || nearBottom) && !selecting) requestAnimationFrame(() => { list.scrollTop = list.scrollHeight; });
-  $("message-input").disabled = !info || !state.connected;
-  $("composer").querySelector("button[type=submit]").disabled = !info || !state.connected;
+  $('message-input').disabled = !info || !state.connected;
+  $('composer').querySelector('button[type=submit]').disabled = !info || !state.connected;
+}
+
+function newConversationRow(id) {
+  const {row, cells} = createMessageRow({time: '', from: '', body: '', snr: '', route: '', status: ''});
+  row.dataset.messageId = String(id);
+  row.tabIndex = -1;
+  row.addEventListener('contextmenu', event => openMessageMenu(event, row.message));
+  const time = element('time');
+  cells.time.append(time);
+  const routeText = element('span');
+  const routeButton = element('button', 'message-view-path');
+  routeButton.type = 'button';
+  routeButton.addEventListener('click', () => showChannelPath(row.message));
+  cells.route.append(routeText, routeButton);
+  const status = element('span');
+  const markRead = element('button', 'message-mark-read', 'Mark read');
+  markRead.type = 'button';
+  markRead.addEventListener('click', () => {
+    row.focus({preventScroll: true});
+    markMessagesRead(row.message.key, row.message.id);
+  });
+  cells.status.append(status, markRead);
+  row.parts = {cells, time, routeText, routeButton, status, markRead};
+  return row;
+}
+
+function updateConversationRow(row, message, targetName, muted) {
+  row.message = message;
+  const {cells, time, routeText, routeButton, status, markRead} = row.parts;
+  const outgoing = message.direction === 'out';
+  const unread = !outgoing && message.unread && !muted;
+  const channel = message.key.startsWith('ch:'), room = message.key.startsWith('room:');
+  row.className = `${outgoing ? 'out' : 'in'}${unread ? ' unread' : ''}${message.status === 'failed' ? ' failed' : ''}`;
+  const {sender, body} = channelMessageParts(message);
+  const author = outgoing ? 'You' : channel ? sender : room ? (message.authorPrefix && roomAuthor(message.authorPrefix)) : targetName;
+  setCellText(cells.from, author || 'Unknown sender');
+  setCellText(cells.body, body);
+  setCellText(time, formatClock(message.timestamp));
+  if (message.timestamp) time.title = new Date(message.timestamp * 1000).toLocaleString();
+  setCellText(cells.snr, Number.isFinite(message.snr) ? `${message.snr.toFixed(1)} dB` : '—');
+
+  const hopCount = receivedHopCount(message);
+  const label = hopCount !== null ? `${hopCount} ${hopCount === 1 ? 'hop' : 'hops'}`
+    : message.pathLen === 255 || message.routeType === 'direct' ? 'Direct'
+    : message.routeType === 'flood' ? (message.floodRegion || 'Flood') : '—';
+  const hasDetails = outgoing ? Boolean(message.routeType) : channel || hopCount !== null || message.pathLen === 255;
+  setCellText(routeText, label);
+  setCellText(routeButton, label === '—' ? 'View path' : label);
+  routeButton.title = messageRouteDetails(message);
+  routeButton.setAttribute('aria-label', `View message route. ${routeButton.title}`);
+  routeButton.hidden = !hasDetails;
+  routeText.hidden = hasDetails;
+
+  const delivery = !outgoing ? (unread ? 'Unread' : '—')
+    : message.status === 'delivered' ? (room ? 'Delivered to room' : 'Delivered')
+    : message.status === 'queued' ? (channel ? 'Queued' : 'Awaiting confirmation')
+    : message.status === 'failed' ? 'Failed' : (message.status || '—');
+  setCellText(status, delivery);
+  status.title = outgoing && message.status === 'queued' && channel ? 'Channel broadcasts have no delivery confirmation.' : delivery;
+  markRead.hidden = !unread;
+}
+
+function setCellText(node, value) {
+  if (node.textContent !== value) node.textContent = value;
 }
 
 function sortRoomMessages(messages, key) {
@@ -1311,8 +1358,8 @@ function jumpToUnread(key = state.selected) {
   const list = $("message-list");
   requestAnimationFrame(() => {
     if (state.view !== "messages" || state.selected !== key) return;
-    const bubble = [...list.children].find(child => child.dataset.messageId === id);
-    if (bubble) list.scrollTop += bubble.getBoundingClientRect().top - list.getBoundingClientRect().top - 12;
+    const row = [...(messageTable?.body.rows || [])].find(item => item.dataset.messageId === id);
+    if (row) list.scrollTop += row.getBoundingClientRect().top - list.getBoundingClientRect().top - (messageTable?.table.tHead.offsetHeight || 0);
   });
 }
 

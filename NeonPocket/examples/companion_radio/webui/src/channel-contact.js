@@ -1,10 +1,16 @@
 import {contactArguments} from './contact-cleanup.js';
 import {rawRadioCommand} from './radio-backup.js';
 
+export function channelMessageParts(message) {
+ const body = String(message?.text ?? '');
+ if (message?.direction !== 'in' || !String(message.key || '').startsWith('ch:')) return {sender: '', body};
+ const match = /^([^\r\n:]{1,80}):\s/.exec(body);
+ const sender = match?.[1].trim() || '';
+ return {sender, body: sender ? body.slice(match[0].length) : body};
+}
+
 export function channelSender(message) {
- if (message?.direction !== 'in' || !String(message.key || '').startsWith('ch:')) return '';
- const match = /^([^\r\n:]{1,80}):\s/.exec(String(message.text || ''));
- return match ? match[1].trim() : '';
+ return channelMessageParts(message).sender;
 }
 
 const encoder = new TextEncoder();

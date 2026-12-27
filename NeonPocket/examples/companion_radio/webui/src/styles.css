@@ -550,3 +550,51 @@ body{font-size:13px}
 .situation-secure-unread{position:absolute;z-index:1200;right:12px;bottom:42px;max-width:calc(100% - 24px);box-shadow:0 4px 18px #000a}.situation-secure-unread[hidden]{display:none}@media(max-width:700px){.situation-secure-unread{right:8px;bottom:12px;min-height:36px}}
 
 .secure-compose-row small[data-over-limit='true'] { color: #ff9292; font-weight: 600; }
+
+
+.monitor-nodes { display: block; overflow: auto; border-radius: 12px; }
+.monitor-table { width: 100%; border-spacing: 0; background: #10171d; text-align: left; font-size: 13px; }
+.monitor-table thead th { position: sticky; top: 0; z-index: 1; background: #17232c; color: #b7cbd9; }
+.monitor-table th, .monitor-table td { padding: 7px 12px; border-bottom: 1px solid #25323a; }
+.monitor-table td { white-space: nowrap; }
+.monitor-table-identity { width: 27%; min-width: 130px; overflow-wrap: anywhere; }
+.monitor-table .monitor-subtitle { display: block; margin-top: 2px; }
+.monitor-table tbody > tr:not(.monitor-detail-row):hover { background: #14222a; }
+.monitor-table td > .secondary-button { min-height: 30px; padding: 4px 10px; }
+.monitor-table .monitor-sparkline { display: block; width: clamp(90px, 9vw, 160px); min-height: 31px; padding: 2px 6px; border: 1px solid #314957; border-radius: 5px; color: #b6d4e2; }
+.monitor-table .monitor-sparkline svg { display: block; width: 100%; height: 25px; }
+.monitor-sparkline .monitor-voltage-line { fill: none; stroke-linecap: round; stroke-width: 2; }
+.monitor-table .monitor-detail-row > td { padding: 0; white-space: normal; background: #111b22; }
+.monitor-table tbody > tr.monitor-stale, .monitor-table tbody > tr.monitor-stale:hover { background: #321b23; }
+.monitor-table tbody > tr.monitor-stale > th { box-shadow: inset 3px 0 #fb747b; }
+.monitor-stale-label { display: block; margin-top: 2px; color: #ffadb1; }
+
+
+/* The history pane scrolls while the column headings stay visible. */
+.conversation > .message-list { display: block; padding: 0; overflow: auto; }
+.conversation > .message-list::before, .conversation > .message-list::after { content: none; }
+.message-list > .empty-state { padding: 20px 10px; }
+.message-list > .load-older-messages { display: block; margin: 6px auto; }
+.message-table { width: 100%; min-width: 510px; border-spacing: 0; table-layout: fixed; text-align: left; font-size: 12px; color: #fff; }
+.message-table .message-cell { padding: 6px 9px; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
+.message-table thead th { position: sticky; z-index: 1; top: 0; background: #18222c; color: #b3c4d6; font-weight: 650; }
+.message-table .message-cell-time { width: 70px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.message-table .message-cell-from { width: clamp(85px, 9vw, 145px); }
+.message-table tbody .message-cell-from { font-weight: 600; }
+.message-table .message-cell-body { line-height: 1.45; white-space: pre-wrap; user-select: text; }
+.message-table .message-cell-snr { width: 68px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.message-table .message-cell-route { width: 100px; }
+.message-table .message-cell-status { width: 126px; }
+.message-table tbody tr:hover { background: #18212a; }
+.message-table tbody tr.out { color: #77efa9; }
+.message-table tbody tr.unread { background: #22251e; }
+.message-table tbody tr.unread td:first-child { box-shadow: inset 2px 0 var(--yellow); }
+.message-table tbody tr.unread td.message-cell-status { color: var(--yellow); }
+.message-table tbody tr.failed td.message-cell-status { color: var(--red); }
+.message-table .message-view-path { padding: 0; color: inherit; font-size: inherit; text-align: left; }
+.message-table .message-mark-read { margin-inline-start: 5px; padding: 0; border: 0; background: none; text-decoration: underline; }
+.message-table details { margin-top: 4px; }
+.message-table details small { display: block; margin-top: 3px; }
+.message-table details summary { cursor: pointer; }
+.secure-conversation #secure-messages, .secure-conversation #secure-group-messages { display: block; overflow: auto; }
+.secure-conversation .message-table { min-width: 430px; }

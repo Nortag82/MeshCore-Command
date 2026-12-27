@@ -62,11 +62,13 @@ export function createVoltageViewer() {
       svg.append(svgElement('text', {x: position, y: bottom + 24,
         'text-anchor': index === 0 ? 'start' : index === steps ? 'end' : 'middle'}, format.format(time)));
     }
-    const path = graph.segments.map(([a, b]) => `M ${x(a)} ${y(a.volts)} L ${x(b)} ${y(b.volts)}`).join(' ');
-    if (path) svg.append(svgElement('path', {d: path, class: 'monitor-voltage-line'}));
+    if (graph.points.length > 1) {
+      const points = graph.points.map(point => `${x(point)} ${y(point.volts)}`);
+      svg.append(svgElement('path', {d: `M${points.join(' L')}`, class: 'monitor-voltage-line'}));
+    }
     for (const point of graph.points) {
-      const dot = svgElement('circle', {cx: x(point), cy: y(point.volts),
-        r: graph.points.length > 250 ? 2 : 3, class: 'monitor-voltage-dot'});
+      const dot = svgElement('circle', {cx: x(point), cy: y(point.volts), r: 4,
+        ...(graph.points.length === 1 ? {class: 'monitor-voltage-dot'} : {fill: 'transparent'})});
       dot.append(svgElement('title', {}, `${new Date(point.time).toLocaleString()} · ${point.volts.toFixed(2)} V`));
       svg.append(dot);
     }

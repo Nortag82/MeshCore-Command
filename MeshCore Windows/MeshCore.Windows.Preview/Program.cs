@@ -792,8 +792,9 @@ internal sealed class PreviewWindow : Form
                                     string path = await _web.CoreWebView2.ExecuteScriptAsync("""
                                         (() => {
                                             const doc = document.querySelector('iframe').contentDocument;
-                                            const bubble = [...doc.querySelectorAll('.bubble')].find(row => row.textContent.includes('Synthetic:'));
-                                            const button = bubble?.querySelector('.message-view-path');
+                                            const row = [...doc.querySelectorAll('#message-list .message-table tbody tr')]
+                                                .find(row => row.querySelector('.message-cell-from')?.textContent === 'Synthetic');
+                                            const button = row?.querySelector('.message-view-path');
                                             const dialog = doc.getElementById('channel-path-dialog');
                                             if (!button || button.hidden) return false;
                                             button.click();
