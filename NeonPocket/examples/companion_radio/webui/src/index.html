@@ -363,22 +363,74 @@ SOFTWARE.
   <dialog class="monitor-voltage-dialog" id="monitor-voltage-dialog" aria-labelledby="monitor-voltage-title">
     <header class="monitor-voltage-dialog-head">
       <div>
-        <h2 id="monitor-voltage-title">Repeater voltage</h2>
-        <p id="monitor-voltage-summary" aria-live="polite"></p>
+        <h2 id="monitor-voltage-title">Battery &amp; Solar</h2>
       </div>
       <div class="monitor-voltage-controls">
         <label for="monitor-voltage-range">Time range</label>
         <select id="monitor-voltage-range">
           <option value="months">6 months</option>
-          <option value="30">30 days</option>
-          <option value="7" selected>1 week</option>
-          <option value="3">3 days</option>
-          <option value="1">1 day</option>
+          <option value="30">30d</option>
+          <option value="7" selected>7d</option>
+          <option value="3">3d</option>
+          <option value="1">24h</option>
         </select>
+        <button id="battery-open-settings" type="button" class="secondary-button">Battery &amp; Solar settings</button>
         <form method="dialog"><button type="submit" class="secondary-button">Close</button></form>
       </div>
     </header>
+    <dl class="battery-summary" id="monitor-voltage-summary"></dl>
     <div class="monitor-voltage-plot" id="monitor-voltage-plot"></div>
+    <p id="battery-chart-legend" class="battery-note"></p>
+    <p id="battery-point-reading" class="battery-note" aria-live="polite"></p>
+    <section class="battery-section" aria-labelledby="battery-mornings-title">
+      <h3 id="battery-mornings-title">Daily battery recovery</h3>
+      <p id="battery-mornings-note" class="battery-note"></p>
+      <div class="battery-table-wrap" id="battery-mornings"></div>
+    </section>
+    <section class="battery-section" aria-labelledby="battery-usage-title">
+      <h3 id="battery-usage-title">Estimated daily usage</h3>
+      <dl class="battery-summary" id="battery-usage"></dl>
+      <p class="battery-note">Break-even current is on the battery side of the charger, before subtracting the load. Panel wattage is the nameplate rating.</p>
+    </section>
+    <section class="battery-section" aria-labelledby="battery-sensors-title">
+      <h3 id="battery-sensors-title">Measured power</h3>
+      <p class="battery-note" id="battery-sensors-note"></p>
+      <dl class="battery-summary" id="battery-sensors"></dl>
+      <div class="battery-table-wrap" id="battery-power-history"></div>
+    </section>
+    <details class="battery-section battery-settings" id="battery-settings">
+      <summary>Battery &amp; Solar settings</summary>
+      <form id="battery-settings-form">
+        <fieldset><legend>Repeater daylight</legend>
+          <label>Time zone <input name="timeZone" placeholder="Europe/London" maxlength="80"></label>
+          <label>Source <select name="daylight">
+            <option value="advert">Repeater’s advertised location</option>
+            <option value="coordinates">Manual coordinates</option>
+            <option value="window">Fixed local daylight window</option>
+          </select></label>
+          <label>Latitude <input name="lat" type="number" min="-90" max="90" step="any"></label>
+          <label>Longitude <input name="lon" type="number" min="-180" max="180" step="any"></label>
+          <label>Daylight starts <input name="dayStart" type="time"></label>
+          <label>Daylight ends <input name="dayEnd" type="time"></label>
+        </fieldset>
+        <fieldset><legend>Assumptions</legend>
+          <label>Capacity (mAh) <input name="capacity" type="number" min="1" step="any"></label>
+          <label>Nominal voltage (V) <input name="nominalV" type="number" min="0.01" step="any"></label>
+          <label>Assumed average draw (mA) <input name="currentMa" type="number" min="0" step="any"></label>
+          <label>Panel rating (W) <input name="panelW" type="number" min="0" step="any"></label>
+          <label>Productive daylight (hours) <input name="sunHours" type="number" min="0.01" max="24" step="any"></label>
+        </fieldset>
+        <fieldset><legend>Telemetry channel mapping</legend>
+          <label>Battery <select name="batteryChannel"></select></label>
+          <label>Solar input <select name="solarChannel"></select></label>
+          <label>Device load <select name="loadChannel"></select></label>
+          <label class="battery-sign"><input name="invertCurrent" type="checkbox"> Reverse the battery sensor’s current sign</label>
+          <p class="battery-note" id="battery-available-channels"></p>
+        </fieldset>
+        <button type="submit" class="secondary-button">Save settings</button>
+        <p class="battery-note" id="battery-settings-status" role="status"></p>
+      </form>
+    </details>
   </dialog>
 
   <dialog class="network-dialog" id="contact-link-dialog" aria-labelledby="contact-link-title">
