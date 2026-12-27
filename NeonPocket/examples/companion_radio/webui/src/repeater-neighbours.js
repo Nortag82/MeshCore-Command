@@ -1,6 +1,14 @@
 const prefixLength = 8;
 const entrySize = prefixLength + 5;
 
+export const NEIGHBOUR_FRESH_MS = 15 * 60 * 1000;
+
+export function recentNeighbours(entries, now, discoveryStartedAt = 0) {
+  return entries.filter(({heardAt}) => Number.isFinite(heardAt) && heardAt <= now &&
+    heardAt >= discoveryStartedAt && now - heardAt < NEIGHBOUR_FRESH_MS)
+    .sort((a, b) => b.heardAt - a.heardAt);
+}
+
 export function requestNeighbourPage(connection, key, constants, offset, count = 10,
   { acknowledgeMs = 10000, extraMs = 6000, maximumMs = 27000 } = {}) {
   const request = new Uint8Array(11);

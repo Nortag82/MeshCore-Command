@@ -3,11 +3,22 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-import { requestNeighbourPage } from './repeater-neighbours.js';
+import { NEIGHBOUR_FRESH_MS, recentNeighbours, requestNeighbourPage } from './repeater-neighbours.js';
 
 const constants = { BinaryRequestTypes: { GetNeighbours: 6 },
   ResponseCodes: { Sent: 'sent', Err: 'err' }, PushCodes: { BinaryResponse: 'reply' } };
 const key = new Uint8Array(32);
+
+test('hides expired neighbours and filters discovery to entries heard since it began', () => {
+  const now = 2_000_000;
+  const duringScan = {heardAt: now - 50_000};
+  const beforeScan = {heardAt: now - 61_000};
+  const expired = {heardAt: now - NEIGHBOUR_FRESH_MS};
+  const entries = [beforeScan, {heardAt: now + 1}, expired, duringScan, {}];
+  assert.deepEqual(recentNeighbours(entries, now), [duringScan, beforeScan]);
+  assert.deepEqual(recentNeighbours(entries, now, now - 60_000), [duringScan]);
+  assert.deepEqual(recentNeighbours([duringScan, beforeScan], duringScan.heardAt + NEIGHBOUR_FRESH_MS), []);
+});
 
 test('ignores other tags until the selected repeater neighbour page arrives', async () => {
   const radio = new EventEmitter();
@@ -57,14 +68,16 @@ test('refresh signs in with a saved password before requesting pages', async () 
   const end = source.indexOf(" $('repeat-neighbours').onclick", start);
   assert.ok(start >= 0 && end > start);
   const contact = { publicKey: key }, calls = [];
-  const status = {}, button = {}, password = { value: '' };
+  const status = {}, mapStatus = {}, list = {replaceChildren() {}}, button = {}, password = { value: '' };
   const radio = { async login(publicKey, password) {
     assert.equal(publicKey, key);
     assert.equal(password, 'saved test password');
     calls.push('login');
   } };
   const context = vm.createContext({
-    $: id => ({ 'neighbour-refresh-status': status, 'repeat-neighbours': button, 'repeat-password': password })[id],
+    $: id => ({ 'neighbour-refresh-status': status, 'repeat-neighbours': button, 'repeat-password': password,
+      'neighbour-map-status': mapStatus, 'neighbour-list': list })[id],
+    clearTimeout, neighbourLayer: null, Date: {now: () => 200_000},
     state: { connected: true }, picked: () => contact, requireRepeater: () => contact,
     getConnection: () => radio, exclusive: action => action(), hex: () => 'key',
     credential: async () => ({ password: 'saved test password' }),
@@ -73,12 +86,14 @@ test('refresh signs in with a saved password before requesting pages', async () 
       assert.equal(connection, radio);
       assert.equal(publicKey, key);
       calls.push(offset);
-      return { totalNeighboursCount: 2, neighbours: [{ snr: -7 }] };
+      return { totalNeighboursCount: 2, neighbours: [{snr: -7, heardSecondsAgo: 30}] };
     },
-    drawNeighbours: (peer, entries, total) => {
+    drawNeighbours: (peer, {entries, total, discoveryStartedAt}) => {
       assert.equal(peer, contact);
       assert.equal(entries.length, 2);
       assert.equal(total, 2);
+      assert.equal(entries[0].heardAt, 170_000);
+      assert.equal(discoveryStartedAt, 0);
     },
   });
   vm.runInContext(source.slice(start, end), context);

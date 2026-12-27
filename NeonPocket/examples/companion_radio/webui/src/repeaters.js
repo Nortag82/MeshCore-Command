@@ -1,4 +1,4 @@
-import {requestNeighbourPage} from './repeater-neighbours.js';
+import {NEIGHBOUR_FRESH_MS,recentNeighbours,requestNeighbourPage} from './repeater-neighbours.js';
 import {requestTelemetry} from './telemetry-request.js';
 import {createTerrainTransfer} from './terrain-transfer.js';
 import {createSettingsLocationMap} from './settings-location-map.js';
@@ -27,14 +27,20 @@ export function createRepeaterTools({state,getConnection,exclusive,toast,hex,ref
  $('repeat-favorite').onclick=()=>{const c=picked();if(c)try{favorites.toggle(hex(c.publicKey))}catch(e){toast(e.message,'error')}};
  async function task(action){try{await action()}catch(e){logger('Error: '+(e?.message||String(e)||'Request failed'));toast('Repeater request failed','error')}}
  $('repeat-refresh').onclick=()=>task(()=>exclusive(refreshContacts));
- $('repeater-select').onchange=async()=>{$('repeat-log').textContent='No responses for this repeater yet.';$('repeat-settings-status').textContent='Read settings to load the current values.';for(const id of ['repeat-read-role','repeat-read-advert','repeat-read-flood'])$(id).textContent='Not read';$('repeat-setting-name').value='';$('repeat-setting-forward').value='';$('repeat-setting-lat').value='';$('repeat-setting-lon').value='';$('repeat-location-status').textContent='';$('repeat-advert-status').textContent='Log in, then choose an advert. The repeater response will appear here.';repeaterLocationMap.reset();if(discoveryTimer!==null||$('repeat-discover').disabled)cancelDiscovery('Discovery cancelled: repeater changed.');loggedKey='';$('repeater-settings').hidden=true;$('repeat-status-view').hidden=true;$('repeat-status-view').replaceChildren();if(pendingSetting){pendingSetting.reject(Error('Repeater selection changed.'));pendingSetting=null}$('neighbour-list').replaceChildren();$('neighbour-refresh-status').textContent='';$('repeat-password').value='';$('repeat-save-password').checked=false;if(neighbourLayer)neighbourLayer.clearLayers();$('neighbour-map-status').textContent='Refresh neighbours to display known links on the map.';render();selectRepeatTab('overview');const key=$('repeater-select').value;if(!key)return;try{const result=await credential('get',key);if($('repeater-select').value===key&&result.password!==null&&!$('repeat-password').value){$('repeat-password').value=result.password;$('repeat-save-password').checked=true}}catch(e){logger(e.message)}};
+ $('repeater-select').onchange=async()=>{$('repeat-log').textContent='No responses for this repeater yet.';$('repeat-settings-status').textContent='Read settings to load the current values.';for(const id of ['repeat-read-role','repeat-read-advert','repeat-read-flood'])$(id).textContent='Not read';$('repeat-setting-name').value='';$('repeat-setting-forward').value='';$('repeat-setting-lat').value='';$('repeat-setting-lon').value='';$('repeat-location-status').textContent='';$('repeat-advert-status').textContent='Log in, then choose an advert. The repeater response will appear here.';repeaterLocationMap.reset();if(discoveryTimer!==null||$('repeat-discover').disabled)cancelDiscovery('Discovery cancelled: repeater changed.');loggedKey='';$('repeater-settings').hidden=true;$('repeat-status-view').hidden=true;$('repeat-status-view').replaceChildren();if(pendingSetting){pendingSetting.reject(Error('Repeater selection changed.'));pendingSetting=null}$('neighbour-refresh-status').textContent='';$('repeat-password').value='';$('repeat-save-password').checked=false;clearNeighbourLinks('Refresh neighbours to display recent links.');render();selectRepeatTab('overview');const key=$('repeater-select').value;if(!key)return;try{const result=await credential('get',key);if($('repeater-select').value===key&&result.password!==null&&!$('repeat-password').value){$('repeat-password').value=result.password;$('repeat-save-password').checked=true}}catch(e){logger(e.message)}};
  $('repeater-select').addEventListener('change',()=>{$('repeat-region-tree').textContent='Not read.';$('repeat-region-status').textContent='Read the tree before making changes.';$('repeat-path-hash').value='';$('repeat-path-hash-status').textContent='Current setting not read.';});
  $('repeat-forget-password').onclick=()=>task(async()=>{const c=requireRepeater();await credential('delete',hex(c.publicKey));$('repeat-password').value='';$('repeat-save-password').checked=false;toast('Saved repeater password removed.');});
  $('repeat-login').onclick=()=>task(async()=>{const c=requireRepeater(),key=hex(c.publicKey),pass=$('repeat-password').value,save=$('repeat-save-password').checked;loggedKey='';$('repeater-settings').hidden=true;logger('Logging in to '+(c.advName||hex(c.publicKey,4))+'…');try{await exclusive(()=>getConnection().login(c.publicKey,pass,10000));if(picked()!==c)return;loggedKey=key;loggedConnection=getConnection();selectRepeatTab('settings');logger('Login accepted.');if(save){await credential('save',key,pass);toast('Password saved in Windows Credential Manager.')}}finally{$('repeat-password').value='';}});
  $('repeat-status').onclick=()=>task(async()=>{const c=requireRepeater(),key=hex(c.publicKey),conn=getConnection();logger('Requesting status…');const x=await exclusive(()=>conn.getStatus(c.publicKey,10000));if(!state.connected||getConnection()!==conn||hex(picked()?.publicKey)!==key)return;const view=$('repeat-status-view');view.hidden=false;renderStatus(view,x);logger('Status received.');view.scrollIntoView({behavior:'smooth',block:'nearest'});});
  $('repeat-telemetry').onclick=()=>task(async()=>{const c=requireRepeater(),key=hex(c.publicKey),conn=getConnection();logger('Requesting telemetry…');const x=await exclusive(()=>requestTelemetry(conn,c.publicKey,Constants,10000));if(!state.connected||getConnection()!==conn||hex(picked()?.publicKey)!==key)return;const view=$('repeat-status-view');view.hidden=false;renderTelemetry(view,decodeTelemetry(x.lppSensorData));logger('Telemetry received.');view.scrollIntoView({behavior:'smooth',block:'nearest'});});
- let refreshingNeighbours = false;
- async function refreshNeighbours() {
+ let refreshingNeighbours = false, neighbourExpiry;
+ function clearNeighbourLinks(message) {
+  clearTimeout(neighbourExpiry);
+  neighbourLayer?.clearLayers();
+  $('neighbour-list').replaceChildren();
+  $('neighbour-map-status').textContent = message;
+ }
+ async function refreshNeighbours(discoveryStartedAt = 0) {
   if (refreshingNeighbours) throw Error('A neighbour refresh is already running.');
   const status = $('neighbour-refresh-status'), button = $('repeat-neighbours');
   let c, key, conn;
@@ -48,6 +54,7 @@ export function createRepeaterTools({state,getConnection,exclusive,toast,hex,ref
    c = requireRepeater();
    key = hex(c.publicKey);
    conn = getConnection();
+   clearNeighbourLinks('Waiting for the repeater’s neighbour list…');
    if (loggedKey !== key || loggedConnection !== conn) {
     status.textContent = 'Checking repeater login…';
     let pass = $('repeat-password').value;
@@ -74,17 +81,23 @@ export function createRepeaterTools({state,getConnection,exclusive,toast,hex,ref
     });
     check();
     total = page.totalNeighboursCount;
-    entries.push(...page.neighbours);
+    const receivedAt = Date.now();
+    entries.push(...page.neighbours.map(neighbour => ({
+     ...neighbour, heardAt: receivedAt - neighbour.heardSecondsAgo * 1000
+    })));
     if (!page.neighbours.length) break;
     if (entries.length < total) status.textContent = `Received ${entries.length} of ${total} neighbours. Requesting the next page…`;
    } while (entries.length < total && entries.length < 500);
-   drawNeighbours(picked(), entries, total);
+   drawNeighbours(picked(), {entries, total, discoveryStartedAt, connection:conn});
    const summary = total === 0 ? 'The repeater reported no saved neighbours.' : `Received ${entries.length} of ${total} neighbours.`;
    status.textContent = summary;
    logger(summary);
    return entries.length;
   } catch (error) {
-   if (!key || hex(picked()?.publicKey) === key) status.textContent = error.message;
+   if (!key || hex(picked()?.publicKey) === key) {
+    status.textContent = error.message;
+    clearNeighbourLinks('Refresh failed. No recent links to display.');
+   }
    throw error;
   } finally {
    refreshingNeighbours = false;
@@ -92,7 +105,8 @@ export function createRepeaterTools({state,getConnection,exclusive,toast,hex,ref
   }
  }
  $('repeat-neighbours').onclick=()=>{
-  if (!$('repeat-discover').disabled) $('discovery-box').hidden = true;
+  if ($('repeat-discover').disabled) return;
+  $('discovery-box').hidden = true;
   return task(refreshNeighbours);
  };
  $('repeat-reset-path').onclick=()=>task(async()=>{let c=requireRepeater();await exclusive(()=>getConnection().resetPath(c.publicKey));logger('Saved direct path cleared; next request will use flooding.');});
@@ -102,7 +116,7 @@ export function createRepeaterTools({state,getConnection,exclusive,toast,hex,ref
  for(const [id,command,label] of [['repeat-advert-local','advert.zerohop','Local'],['repeat-advert-flood','advert','Flood']])$(id).onclick=()=>task(()=>sendRepeaterAdvert(command,label));
  async function sendRepeaterAdvert(command,label){const status=$('repeat-advert-status'),buttons=[$('repeat-advert-local'),$('repeat-advert-flood')];if(readingSettings||pendingSetting){status.textContent='Another repeater request is in progress. Wait and try again.';return}let key;try{const c=requireRepeater();key=hex(c.publicKey);if(loggedKey!==key||loggedConnection!==getConnection())throw Error('Log in to this repeater first.');readingSettings=true;buttons.forEach(button=>button.disabled=true);status.textContent=`Sending ${label.toLowerCase()} advert command; waiting for repeater reply…`;const reply=(await readSetting(command)).trim();if(!/^OK\b/i.test(reply))throw Error('Repeater response: '+reply);if(hex(picked()?.publicKey)!==key)return;status.textContent=`${label} advert: repeater acknowledged the request (${reply}). This does not confirm reception by other nodes.`}catch(error){if(!key||hex(picked()?.publicKey)===key)status.textContent=`${label} advert not confirmed: ${error?.message||'No response'}. It may have been sent; check the Console before retrying.`;throw error}finally{readingSettings=false;buttons.forEach(button=>button.disabled=false)}}
  function cancelDiscovery(message){discoveryRun++;if(discoveryTimer!==null){clearInterval(discoveryTimer);discoveryTimer=null}$('repeat-discover').disabled=false;$('discovery-countdown').textContent='';$('discovery-status').textContent=message;}
- $('repeat-discover').onclick=()=>task(async()=>{const c=requireRepeater(),key=hex(c.publicKey),conn=getConnection(),run=++discoveryRun,button=$('repeat-discover');button.disabled=true;$('discovery-box').hidden=false;$('discovery-countdown').textContent='';$('discovery-status').textContent='Sending discovery command…';try{await sendCommand('discover.neighbors');if(run!==discoveryRun)return;if(!state.connected||getConnection()!==conn||hex(picked()?.publicKey)!==key){cancelDiscovery('Discovery cancelled: repeater or connection changed.');return}const deadline=Date.now()+60000;$('discovery-countdown').textContent='60 seconds';$('discovery-status').textContent='Discovery command queued. Waiting before refreshing neighbours…';discoveryTimer=setInterval(async()=>{if(run!==discoveryRun)return;if(!state.connected||getConnection()!==conn||hex(picked()?.publicKey)!==key){cancelDiscovery('Discovery cancelled: repeater or connection changed.');return}const remaining=Math.max(0,Math.ceil((deadline-Date.now())/1000));$('discovery-countdown').textContent=remaining+(remaining===1?' second':' seconds');if(remaining>0)return;clearInterval(discoveryTimer);discoveryTimer=null;$('discovery-status').textContent='Refreshing neighbours…';try{const count=await refreshNeighbours();if(run===discoveryRun)$('discovery-status').textContent=`Refresh complete: ${count} ${count===1?"neighbour":"neighbours"} received.`;}catch(e){if(run===discoveryRun){$('discovery-status').textContent='Refresh failed: '+(e?.message||String(e));logger('Error: '+(e?.message||String(e)));toast('Neighbour refresh failed','error')}}finally{if(run===discoveryRun)button.disabled=false}},1000);}catch(e){if(run===discoveryRun){button.disabled=false;$('discovery-status').textContent='Discovery failed: '+(e?.message||String(e));}throw e}});
+ $('repeat-discover').onclick=()=>task(async()=>{if(refreshingNeighbours)throw Error('Wait for the neighbour refresh to finish.');const c=requireRepeater(),key=hex(c.publicKey),conn=getConnection(),run=++discoveryRun,button=$('repeat-discover'),discoveryStartedAt=Date.now();button.disabled=true;clearNeighbourLinks('Waiting for discovery results…');$('discovery-box').hidden=false;$('discovery-countdown').textContent='';$('discovery-status').textContent='Sending discovery command…';try{await sendCommand('discover.neighbors');if(run!==discoveryRun)return;if(!state.connected||getConnection()!==conn||hex(picked()?.publicKey)!==key){cancelDiscovery('Discovery cancelled: repeater or connection changed.');return}const deadline=Date.now()+60000;$('discovery-countdown').textContent='60 seconds';$('discovery-status').textContent='Discovery command queued. Waiting before refreshing neighbours…';discoveryTimer=setInterval(async()=>{if(run!==discoveryRun)return;if(!state.connected||getConnection()!==conn||hex(picked()?.publicKey)!==key){cancelDiscovery('Discovery cancelled: repeater or connection changed.');return}const remaining=Math.max(0,Math.ceil((deadline-Date.now())/1000));$('discovery-countdown').textContent=remaining+(remaining===1?' second':' seconds');if(remaining>0)return;clearInterval(discoveryTimer);discoveryTimer=null;$('discovery-status').textContent='Refreshing neighbours…';try{const count=await refreshNeighbours(discoveryStartedAt);if(run===discoveryRun)$('discovery-status').textContent=`Refresh complete: ${count} ${count===1?"neighbour":"neighbours"} received.`;}catch(e){if(run===discoveryRun){$('discovery-status').textContent='Refresh failed: '+(e?.message||String(e));logger('Error: '+(e?.message||String(e)));toast('Neighbour refresh failed','error')}}finally{if(run===discoveryRun)button.disabled=false}},1000);}catch(e){if(run===discoveryRun){button.disabled=false;$('discovery-status').textContent='Discovery failed: '+(e?.message||String(e));clearNeighbourLinks('Discovery failed. No recent links to display.');}throw e}});
  async function readSetting(command){const c=requireRepeater(),key=hex(c.publicKey),conn=getConnection();if(state.contacts.filter(x=>hex(x.publicKey,6)===hex(c.publicKey,6)).length!==1)throw Error('Repeater key prefix is ambiguous; replies cannot be matched safely.');const alphabet='0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz',number=nextTag++%(alphabet.length*alphabet.length),tag=alphabet[Math.floor(number/alphabet.length)]+alphabet[number%alphabet.length]+'|';let timer,resolve,reject;const result=new Promise((yes,no)=>{resolve=yes;reject=no});result.catch(()=>{});pendingSetting={key,tag,resolve,reject};timer=setTimeout(()=>{if(pendingSetting?.resolve===resolve){pendingSetting=null;reject(Error('No matching response to '+command+'. The repeater may be unreachable or may not support tagged CLI replies.'))}},15000);try{await sendCommand(tag+command,true,false,()=>pendingSetting?.resolve===resolve&&getConnection()===conn&&loggedConnection===conn);return await result}finally{clearTimeout(timer);if(pendingSetting?.resolve===resolve)pendingSetting=null}}
  async function repeaterPathHash(save){if(readingSettings)throw Error('Wait for the settings read to finish.');const c=requireRepeater(),key=hex(c.publicKey),select=$('repeat-path-hash'),status=$('repeat-path-hash-status'),choice=select.value;if(loggedKey!==key)throw Error('Log in to this repeater first.');if(save&&(choice===''||!['0','1','2'].includes(choice)))throw Error('Choose an advert path size.');readingSettings=true;$('repeat-read-path-hash').disabled=true;$('repeat-set-path-hash').disabled=true;try{status.textContent=save?'Saving and checking…':'Reading current setting…';if(save){const reply=(await readSetting('set path.hash.mode '+choice)).trim();if(!/^OK\b/i.test(reply))throw Error('Repeater did not confirm the change: '+reply)}const reply=(await readSetting('get path.hash.mode')).trim(),match=reply.match(/^>\s*([012])\s*$/);if(!match)throw Error('Unexpected path size response: '+reply);if(hex(picked()?.publicKey)!==key)return;select.value=match[1];status.textContent=`Current repeater advert setting: ${Number(match[1])+1} byte(s) per hop.`;if(save&&match[1]!==choice)throw Error('Repeater reported a different value after saving.');}catch(e){status.textContent=e?.message||'Could not read path size.';throw e}finally{readingSettings=false;$('repeat-read-path-hash').disabled=false;$('repeat-set-path-hash').disabled=false}}
  async function regionOperation(command,mutate=false){if(readingSettings)throw Error('Wait for the current settings read.');const c=requireRepeater(),key=hex(c.publicKey);if(loggedKey!==key)throw Error('Log in first.');if(mutate&&!confirm(`Send this region command to ${c.advName||'the repeater'}?\n\n${command}`))return;readingSettings=true;const status=$('repeat-region-status');try{status.textContent='Waiting for matched response…';const reply=await readSetting(command);if(/^\s*(err|error)/i.test(reply))throw Error(reply);if(hex(picked()?.publicKey)!==key)throw Error('Repeater changed.');if(command==='region'){$('repeat-region-tree').textContent=reply;status.textContent='Region tree received. Review wildcard and flood permissions.';}else status.textContent=`${command}: ${reply}. Read the tree to review; use Save region changes to persist.`;}catch(e){status.textContent=e.message;throw e}finally{readingSettings=false}}
@@ -119,7 +133,53 @@ export function createRepeaterTools({state,getConnection,exclusive,toast,hex,ref
  $('repeat-set-location').onclick=()=>task(async()=>{const lat=$('repeat-setting-lat').value,lon=$('repeat-setting-lon').value,status=$('repeat-location-status'),c=requireRepeater(),key=hex(c.publicKey),conn=getConnection();if(loggedKey!==key||loggedConnection!==conn)throw Error('Log in to this repeater first');if(lat===''||lon===''||!Number.isFinite(Number(lat))||!Number.isFinite(Number(lon))||Math.abs(Number(lat))>90||Math.abs(Number(lon))>180)throw Error('Enter valid latitude and longitude.');if(!confirm(`Set the location of ${c.advName||'this repeater'} to ${Number(lat)}, ${Number(lon)}?`)){status.textContent='Location change cancelled.';return}status.textContent='Sending location to repeater…';try{await sendCommand('set lat '+Number(lat),false,true);if(!state.connected||getConnection()!==conn||hex(picked()?.publicKey)!==key||loggedKey!==key)throw Error('Connection or repeater changed after latitude was queued; longitude was not sent.');await sendCommand('set lon '+Number(lon),false,true);status.textContent='Location commands queued; not yet confirmed. Use Read settings to check both coordinates.'}catch(e){status.textContent='Location may be partially changed. Read settings before retrying. '+(e?.message||'');throw e}});
  function location(c){let a=Number(c?.advLat),b=Number(c?.advLon);if(!Number.isFinite(a)||!Number.isFinite(b))return null;if(Math.abs(a)>90||Math.abs(b)>180){a/=1e6;b/=1e6}return (!a&&!b)||Math.abs(a)>90||Math.abs(b)>180?null:[a,b]}
  function tooltipText(value){const el=document.createElement('span');el.textContent=value;return el}
- function drawNeighbours(c,entries,total){if(!neighbourMap)return;if(neighbourLayer)neighbourLayer.clearLayers();else neighbourLayer=L.layerGroup().addTo(neighbourMap);const origin=location(c),points=[],list=$('neighbour-list');list.replaceChildren();let drawn=0,unmapped=0;const nodes=[];for(const n of entries){const prefix=hex(n.publicKeyPrefix),matches=state.contacts.filter(x=>hex(x.publicKey).startsWith(prefix)),other=matches.length===1?matches[0]:null,pos=location(other),name=other?.advName||prefix;const reason=matches.length>1?'ambiguous key':!other?'not in contacts':!pos?'no advertised location':!origin?'selected repeater has no location':'';const row=document.createElement('div');row.textContent=`${name} · SNR ${n.snr} dB · heard ${n.heardSecondsAgo} s ago${reason?' · '+reason:''}`;list.append(row);if(pos){nodes.push({pos,name});points.push(pos)}if(origin&&pos){L.polyline([origin,pos],{color:'#087ac1',weight:5,opacity:.95}).addTo(neighbourLayer).bindTooltip(`SNR ${n.snr} dB`,{permanent:true});drawn++}else unmapped++}if(origin){points.push(origin);nodes.push({pos:origin,name:c.advName||'Selected repeater',origin:true})}for(const node of nodes)L.circleMarker(node.pos,{radius:node.origin?10:8,color:'#142633',weight:3,fillColor:node.origin?'#ffb52e':'#16b967',fillOpacity:1}).addTo(neighbourLayer).bindTooltip(tooltipText(node.name),{permanent:true,direction:'top',className:'neighbour-name'});if(points.length>1)neighbourMap.fitBounds(points,{padding:[35,35]});else if(points.length)neighbourMap.setView(points[0],10);$('neighbour-map-status').textContent=`${drawn} links mapped; ${unmapped} cannot be linked without an unambiguous contact and both locations. ${entries.length} of ${total} neighbours received.`;}
+ function drawNeighbours(c, snapshot, fit = true) {
+  clearTimeout(neighbourExpiry);
+  if (!neighbourMap) return;
+  if (neighbourLayer) neighbourLayer.clearLayers();
+  else neighbourLayer = L.layerGroup().addTo(neighbourMap);
+  const {entries, total, discoveryStartedAt, connection} = snapshot;
+  const now = Date.now();
+  const recent = recentNeighbours(entries, now, discoveryStartedAt);
+  const origin = location(c), points = [], nodes = [];
+  const list = $('neighbour-list');
+  list.replaceChildren();
+  let mapped = 0;
+  for (const neighbour of recent) {
+   const prefix = hex(neighbour.publicKeyPrefix);
+   const matches = state.contacts.filter(contact => hex(contact.publicKey).startsWith(prefix));
+   const other = matches.length === 1 ? matches[0] : null;
+   const pos = location(other), name = other?.advName || prefix;
+   const reason = matches.length > 1 ? 'ambiguous key' : !other ? 'not in contacts' : !pos ? 'no advertised location' : !origin ? 'selected repeater has no location' : '';
+   const age = Math.max(0, Math.floor((now - neighbour.heardAt) / 1000));
+   const row = document.createElement('div');
+   row.textContent = `${name} · SNR ${neighbour.snr} dB · heard ${age} s ago${reason ? ' · ' + reason : ''}`;
+   list.append(row);
+   if (pos) { nodes.push({pos, name}); points.push(pos); }
+   if (origin && pos) {
+    L.polyline([origin,pos], {color:'#087ac1',weight:5,opacity:.95}).addTo(neighbourLayer)
+     .bindTooltip(`SNR ${neighbour.snr} dB · heard ${age} s ago`, {permanent:true});
+    mapped++;
+   }
+  }
+  if (origin) { points.push(origin); nodes.push({pos:origin,name:c.advName||'Selected repeater',origin:true}); }
+  for (const node of nodes) L.circleMarker(node.pos,{radius:node.origin?10:8,color:'#142633',weight:3,fillColor:node.origin?'#ffb52e':'#16b967',fillOpacity:1})
+   .addTo(neighbourLayer).bindTooltip(tooltipText(node.name),{permanent:true,direction:'top',className:'neighbour-name'});
+  if (fit && points.length > 1) neighbourMap.fitBounds(points,{padding:[35,35]});
+  else if (fit && points.length) neighbourMap.setView(points[0],10);
+
+  const windowLabel = discoveryStartedAt ? 'since discovery began' : 'in the last 15 minutes';
+  const summary = recent.length ? `${recent.length} heard ${windowLabel} · ${mapped} mapped` : `No neighbours heard ${windowLabel}`;
+  const omitted = entries.length - recent.length;
+  $('neighbour-map-status').textContent = `${summary}${omitted ? ` · ${omitted} older ${omitted === 1 ? 'entry' : 'entries'} hidden` : ''} · ${entries.length} of ${total} received.`;
+  const oldest = recent.at(-1);
+  if (oldest) neighbourExpiry = setTimeout(() => {
+   const selected = picked();
+   if (selected && state.connected && getConnection() === connection && hex(selected.publicKey) === hex(c.publicKey))
+    drawNeighbours(selected, snapshot, false);
+   else clearNeighbourLinks('Refresh neighbours to display recent links.');
+  }, Math.max(1, oldest.heardAt + NEIGHBOUR_FRESH_MS - Date.now()));
+ }
 
  function handleMessage(msg){if(msg.txtType!==Constants.TxtTypes.CliData)return false;const current=picked(),prefix=hex(msg.pubKeyPrefix,6);if(current&&hex(current.publicKey,6)===prefix)logger('< '+msg.text);if(pendingSetting&&pendingSetting.key.startsWith(prefix)&&prefix.length===12&&msg.text.startsWith(pendingSetting.tag)){const waiting=pendingSetting;pendingSetting=null;waiting.resolve(msg.text.slice(waiting.tag.length))}return true;}
  async function monitoringClock(contact,doSync=false){
