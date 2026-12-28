@@ -36,7 +36,7 @@ HFLink uses the bundled gfsk8 modem to exchange standard JS8 messages with regul
 - **Chat and Inbox** — Chat shows received band activity, public broadcasts and the full text of your outgoing messages and automatic CQ replies. Use the composer in Chat for a public broadcast. Inbox handles directed messages, delivery status and relay retrieval.
 - **Contacts and Stats** — Contacts lets you search by callsign or grid and maps heard stations with reported grids. Stats counts two-way contacts, message ACKs and heartbeat replies. Its offline map highlights the countries and territories represented by those contacts.
 
-**Back to radio** keeps the modem listening while you use MeshCore. Right-click **HFLink** in the board toolbar and choose **Undock HFLink** to keep both windows open. Adjust TX drive and Windows input beside the waterfall.
+**Back to radio** keeps the modem listening while you use MeshCore. Select **Split view** in the board toolbar to use MeshCore and HFLink side by side. Drag the divider to resize either pane. Right-click **HFLink** and choose **Undock HFLink** for a separate window. Adjust TX drive and Windows input beside the waterfall.
 
 [HFLink setup and operating guide](docs/HFLINK.md)
 
@@ -52,7 +52,7 @@ There are tradeoffs. Packet routing information and traffic patterns remain obse
 
 ## Download for Windows
 
-Download the [version 2.0.111 Windows installer](https://github.com/Nortag82/MeshCore-Command/releases/tag/v2.0.111) or update from **Settings** in the native app. The legacy Python updater can offer the [2.0.43 migration release](https://github.com/Nortag82/MeshCore-Command/releases/tag/v2.0.43). Back up important data first and see the [Windows quick start](docs/NATIVE-TEST-QUICKSTART.md) and [upgrade notes](MeshCore%20Windows/LEGACY-UPGRADE.md). The Python and native apps keep separate profiles. Setup creates MeshCore Command shortcuts on the desktop and in the Start menu. It checks for WebView2 and offers to install it from Microsoft if needed. The installer and bundled firmware are unsigned. Use the exact board option and back up radio data before flashing.
+Download the [version 2.0.112 Windows installer](https://github.com/Nortag82/MeshCore-Command/releases/tag/v2.0.112) or update from **Settings** in the native app. The legacy Python updater can offer the [2.0.43 migration release](https://github.com/Nortag82/MeshCore-Command/releases/tag/v2.0.43). Back up important data first and see the [Windows quick start](docs/NATIVE-TEST-QUICKSTART.md) and [upgrade notes](MeshCore%20Windows/LEGACY-UPGRADE.md). The Python and native apps keep separate profiles. Setup creates MeshCore Command shortcuts on the desktop and in the Start menu. It checks for WebView2 and offers to install it from Microsoft if needed. The installer and bundled firmware are unsigned. Use the exact board option and back up radio data before flashing.
 
 Windows 2.0.100 adds **View path** for received channel messages with captured repeater IDs, keeps channel mutes in effect after a rename, and restores HFLink waterfall visibility and the **Hide heartbeats** filter after restart.
 

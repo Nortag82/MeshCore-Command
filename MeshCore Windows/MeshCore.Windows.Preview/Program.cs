@@ -323,7 +323,12 @@ internal static class Program
 internal sealed class PreviewWindow : Form
 {
     private readonly WebView2 _web = new() { Dock = DockStyle.Fill };
-    private readonly Panel _content = new() { Dock = DockStyle.Fill };
+    private readonly SplitContainer _workspace = new()
+    {
+        Dock = DockStyle.Fill, Size = new Size(1100, 680), SplitterWidth = 7, SplitterDistance = 600,
+        Panel1MinSize = 330, Panel2MinSize = 350, Panel2Collapsed = true,
+        BackColor = Color.FromArgb(54, 80, 91), AccessibleName = "MeshCore and HFLink divider"
+    };
     private readonly Label _warning = new() { Dock = DockStyle.Top, Height = 36, TextAlign = ContentAlignment.MiddleCenter,
         Text = "DEVELOPMENT PREVIEW — radio connections and data migration are disabled", BackColor = Color.DarkRed, ForeColor = Color.White };
     private BoardFrameEndpoint? _server;
@@ -360,6 +365,8 @@ internal sealed class PreviewWindow : Form
     private FirmwareDialog? _firmwareDialog;
     private HfJs8View? _hfLinkView;
     private Form? _hfLinkWindow;
+    private bool _hfLinkSplit, _hidingHfLink;
+    private int? _hfLinkSplitDistance;
     private HfInboxUnread _hfUnread = new();
     private string? _hfLinkTestDirectory;
     private readonly string? _testReceipt, _testNonce;
@@ -414,8 +421,12 @@ internal sealed class PreviewWindow : Form
         Text = candidate ? "MeshCore Command" : "MeshCore Command — development preview";
         Width = 1280; Height = 800; MinimumSize = new Size(800, 500);
         if (_smokeTest) { Opacity = 0; ShowInTaskbar = false; }
-        _content.Controls.Add(_web);
-        Controls.Add(_content);
+        _workspace.Panel1.Controls.Add(_web);
+        _workspace.SplitterMoved += (_, _) =>
+        {
+            if (_hfLinkSplit) _hfLinkSplitDistance = _workspace.SplitterDistance;
+        };
+        Controls.Add(_workspace);
         if (!candidate) Controls.Add(_warning);
         Shown += async (_, _) => await InitialiseAsync();
         FormClosing += async (_, e) => {
@@ -510,6 +521,7 @@ internal sealed class PreviewWindow : Form
                     board_connect_serial: (...a)=>call('board_connect_serial',...a),
                     open_firmware: (...a)=>call('open_firmware',...a),
                     open_hflink: (...a)=>call('open_hflink',...a),
+                    toggle_hflink_split: ()=>call('toggle_hflink_split'),
                     undock_hflink: ()=>call('undock_hflink'),
                     open_hflink_inbox: ()=>call('open_hflink_inbox'),
                     default_network: (...a)=>call('default_network',...a), wifi_scan: (...a)=>call('wifi_scan',...a),
@@ -535,6 +547,9 @@ internal sealed class PreviewWindow : Form
                     flash.onclick=async()=>{const result=await window.pywebview.api.open_firmware();if(result.error)alert(result.error)};
                     const hf=document.createElement('button');hf.id='open-hflink';hf.type='button';hf.textContent='HFLink';flash.after(hf);
                     hf.onclick=async()=>{const result=await window.pywebview.api.open_hflink();if(result.error)alert(result.error)};
+                    const split=document.createElement('button');split.id='split-hflink';split.type='button';split.textContent='Split view';
+                    split.title='Show MeshCore and HFLink side by side';split.setAttribute('aria-pressed','false');hf.after(split);
+                    split.onclick=async()=>{const result=await window.pywebview.api.toggle_hflink_split();if(result.error)alert(result.error)};
                     const hfActions=document.createElement('div');hfActions.id='hflink-actions';hfActions.popover='auto';
                     const undock=document.createElement('button');undock.id='undock-hflink';undock.type='button';undock.textContent='Undock HFLink';undock.autofocus=true;
                     hfActions.append(undock);document.body.append(hfActions);
@@ -548,10 +563,12 @@ internal sealed class PreviewWindow : Form
                       undock.focus();
                     });
                     undock.onclick=async()=>{hfActions.hidePopover();hf.focus();const result=await window.pywebview.api.undock_hflink();if(result.error)alert(result.error)};
-                    const unread=document.createElement('button');unread.id='hflink-unread';unread.type='button';unread.hidden=true;hf.after(unread);
+                    const unread=document.createElement('button');unread.id='hflink-unread';unread.type='button';unread.hidden=true;split.after(unread);
                     const unreadStatus=document.createElement('span');unreadStatus.className='toolbar-announcement';unreadStatus.setAttribute('role','status');unread.after(unreadStatus);
                     window.chrome.webview.addEventListener('message',e=>{
-                      const d=e.data;if(d?.type!=='hflink-unread')return;
+                      const d=e.data;
+                      if(d?.type==='hflink-split'){split.setAttribute('aria-pressed',String(d.active));return}
+                      if(d?.type!=='hflink-unread')return;
                       unread.hidden=d.count===0;
                       const text=d.count===0?'':d.count===1?`New message in HFLink · From ${d.from}`:`${d.count} new messages in HFLink · From ${d.from}`;
                       if(unread.textContent!==text){unread.textContent=text;unreadStatus.textContent=text}
@@ -633,6 +650,7 @@ internal sealed class PreviewWindow : Form
             _web.CoreWebView2.NavigationCompleted += async (_, e) => {
                 if (!e.IsSuccess) return;
                 UpdateHfUnread(_hfUnread);
+                PublishHfLinkSplit();
                 if (_startupReady) return;
                 try
                 {
@@ -710,6 +728,11 @@ internal sealed class PreviewWindow : Form
                                     back.PerformClick();
                                     if (!_web.Visible || view.Visible || await _web.CoreWebView2.ExecuteScriptAsync(
                                         "window.hfLinkRadioFrame === document.querySelector('iframe')") != "true") Environment.ExitCode = 1;
+                                    if (Environment.ExitCode == 0 && !await CheckHfLinkSplitAsync(view, back))
+                                    {
+                                        Console.Error.WriteLine("HFLink split workspace check failed.");
+                                        Environment.ExitCode = 1;
+                                    }
                                     if (Environment.ExitCode == 0)
                                     {
                                         string menuOpened = await _web.CoreWebView2.ExecuteScriptAsync("""
@@ -719,7 +742,7 @@ internal sealed class PreviewWindow : Form
                                             return open})()
                                             """);
                                         for (int attempt = 0; attempt < 50 && _hfLinkWindow?.Visible != true; attempt++) await Task.Delay(100);
-                                        if (menuOpened != "true" || _hfLinkWindow is not { Visible: true } window || view.FindForm() != window ||
+                                        if (menuOpened != "true" || _hfLinkSplit || _hfLinkWindow is not { Visible: true } window || view.FindForm() != window ||
                                             !_web.Visible || back.Text != "Dock HFLink" || await _web.CoreWebView2.ExecuteScriptAsync(
                                                 "window.hfLinkRadioFrame === document.querySelector('iframe')") != "true")
                                             Environment.ExitCode = 1;
@@ -1074,6 +1097,10 @@ internal sealed class PreviewWindow : Form
                 case "open_hflink":
                     ShowHfLink();
                     result = new { ok = true }; break;
+                case "toggle_hflink_split":
+                    if (_hfLinkSplit) await ReturnToRadioAsync();
+                    else ShowHfLinkSplit();
+                    result = new { ok = true }; break;
                 case "undock_hflink":
                     UndockHfLink();
                     result = new { ok = true }; break;
@@ -1171,6 +1198,7 @@ internal sealed class PreviewWindow : Form
                     if (_hfLinkView is not null) await _hfLinkView.StopAsync();
                     BackupRestore.Apply(pending, _dataDirectory, _credentials);
                     DockHfLinkWindow(showView: false);
+                    ShowMeshWorkspace();
                     _hfLinkView?.Dispose();
                     _hfLinkView = null;
                     _profiles = new BoardProfiles(Path.Combine(_dataDirectory, "boards.json"));
@@ -1226,6 +1254,7 @@ internal sealed class PreviewWindow : Form
     private HfJs8View GetHfLinkView()
     {
         if (_closing) throw new InvalidOperationException("MeshCore Command is closing.");
+        if (_hidingHfLink) throw new InvalidOperationException("Wait for HFLink to finish closing its view.");
         if (_hfLinkView is null)
         {
             string directory = _dataDirectory;
@@ -1244,7 +1273,8 @@ internal sealed class PreviewWindow : Form
                 ? new HfContactsMap(new Uri(_server.HfContactsMapUrl), core.Environment) : null;
             _hfLinkView = new HfJs8View(directory, _experimentalRadio && !_smokeTest, ReturnToRadioAsync, NotifyHfLinkMessage, map, UpdateHfUnread,
                 showLab: Environment.GetCommandLineArgs().Contains("--hf-lab"));
-            _content.Controls.Add(_hfLinkView);
+            _hfLinkView.Hide();
+            _workspace.Panel2.Controls.Add(_hfLinkView);
         }
         return _hfLinkView;
     }
@@ -1259,11 +1289,58 @@ internal sealed class PreviewWindow : Form
             return;
         }
 
+        if (_hfLinkSplit)
+        {
+            view.Select();
+            return;
+        }
+        _workspace.Panel2Collapsed = false;
+        _workspace.Panel1Collapsed = true;
         _web.Hide();
+        view.SetViewLayout("Back to radio", split: false);
         view.Show();
         view.BringToFront();
         view.Select();
         view.EnterView();
+    }
+
+    private void ShowHfLinkSplit()
+    {
+        var view = GetHfLinkView();
+        if (_hfLinkSplit) return;
+        bool wasShowing = view.Visible;
+        DockHfLinkWindow(showView: false);
+        _workspace.Panel1Collapsed = false;
+        _workspace.Panel2Collapsed = false;
+        int max = _workspace.ClientSize.Width - _workspace.SplitterWidth - _workspace.Panel2MinSize;
+        if (max >= _workspace.Panel1MinSize)
+        {
+            int distance = _hfLinkSplitDistance ?? _workspace.Width * 55 / 100;
+            _workspace.SplitterDistance = Math.Clamp(distance, _workspace.Panel1MinSize, max);
+        }
+        _hfLinkSplit = true;
+        view.SetViewLayout("Close split view", split: true);
+        _web.Show();
+        view.Show();
+        if (!wasShowing) view.EnterView();
+        view.Select();
+        PublishHfLinkSplit();
+    }
+
+    private void ShowMeshWorkspace()
+    {
+        bool wasSplit = _hfLinkSplit;
+        _hfLinkSplit = false;
+        _workspace.Panel1Collapsed = false;
+        _workspace.Panel2Collapsed = true;
+        _web.Show();
+        if (wasSplit) PublishHfLinkSplit();
+    }
+
+    private void PublishHfLinkSplit()
+    {
+        if (_closing || IsDisposed || _web.CoreWebView2 is not { } web) return;
+        web.PostWebMessageAsJson(JsonSerializer.Serialize(new { type = "hflink-split", active = _hfLinkSplit }));
     }
 
     private void UndockHfLink()
@@ -1292,8 +1369,8 @@ internal sealed class PreviewWindow : Form
             catch (Exception error) { System.Diagnostics.Debug.WriteLine("Closing HFLink window: " + error.Message); }
         };
         window.Controls.Add(view);
-        view.SetUndocked(true);
-        _web.Show();
+        view.SetViewLayout("Dock HFLink", split: false);
+        ShowMeshWorkspace();
         view.Show();
         window.Show();
         view.EnterView();
@@ -1304,8 +1381,9 @@ internal sealed class PreviewWindow : Form
         if (_hfLinkWindow is not { } window || _hfLinkView is not { } view) return;
         _hfLinkWindow = null;
         view.Hide();
-        _content.Controls.Add(view);
-        view.SetUndocked(false);
+        _workspace.Panel2.Controls.Add(view);
+        ShowMeshWorkspace();
+        view.SetViewLayout("Back to radio", split: false);
         if (closeWindow) window.Close();
         if (showView && !_closing)
         {
@@ -1325,7 +1403,8 @@ internal sealed class PreviewWindow : Form
     {
         bool viewingHfLink = _hfLinkWindow is { } window
             ? window.ContainsFocus && window.WindowState != FormWindowState.Minimized
-            : _hfLinkView?.Visible == true && WindowState != FormWindowState.Minimized;
+            : _hfLinkView?.Visible == true && WindowState != FormWindowState.Minimized &&
+                (!_hfLinkSplit || _hfLinkView.ContainsFocus);
         if (_closing || viewingHfLink) return;
         string title = message.Simulated ? "HFLink · Simulation" :
             message.Format == HfMessageFormat.Js8Public ? "HFLink · JS8Call broadcast" : "HFLink · JS8Call Inbox message";
@@ -1338,6 +1417,38 @@ internal sealed class PreviewWindow : Form
         if (_hfLinkWindow is null) RestoreAndActivate();
         ShowHfLink();
         _hfLinkView!.SelectMessage(message, clearFilter: true);
+    }
+
+    private async Task<bool> CheckHfLinkSplitAsync(HfJs8View view, Button back)
+    {
+        async Task<bool> ToolbarStateAsync(bool expected)
+        {
+            string pressed = expected ? "true" : "false";
+            for (int attempt = 0; attempt < 30; attempt++)
+            {
+                string state = await _web.CoreWebView2.ExecuteScriptAsync(
+                    "window.hfLinkRadioFrame === document.querySelector('iframe') && " +
+                    $"document.getElementById('split-hflink').getAttribute('aria-pressed') === '{pressed}'");
+                if (state == "true") return true;
+                await Task.Delay(100);
+            }
+            return false;
+        }
+
+        const string toggle = "document.getElementById('split-hflink').click()";
+        await _web.CoreWebView2.ExecuteScriptAsync(toggle);
+        if (!await ToolbarStateAsync(true) || !_hfLinkSplit || !_web.Visible || !view.Visible ||
+            view.Parent != _workspace.Panel2 || view.FindForm() != this || back.Text != "Close split view" ||
+            _workspace.Panel1.Right >= _workspace.Panel2.Left) return false;
+
+        int meshWidth = _web.Width, hfWidth = view.Width;
+        _workspace.SplitterDistance -= 25;
+        if (_web.Width >= meshWidth || view.Width <= hfWidth) return false;
+        back.PerformClick();
+        if (!await ToolbarStateAsync(false) || _hfLinkSplit || !_web.Visible || view.Visible) return false;
+
+        await _web.CoreWebView2.ExecuteScriptAsync(toggle);
+        return await ToolbarStateAsync(true) && _hfLinkSplit && _web.Visible && view.Visible;
     }
 
     private static async Task<bool> CheckJs8HfLinkAsync(HfJs8View view, string dataDirectory)
@@ -1898,17 +2009,23 @@ internal sealed class PreviewWindow : Form
 
     private async Task ReturnToRadioAsync()
     {
-        if (_hfLinkView is null) return;
+        if (_hfLinkView is null || _hidingHfLink) return;
         if (_hfLinkWindow is not null)
         {
             DockHfLinkWindow(showView: true);
             return;
         }
-        await _hfLinkView.LeaveViewAsync();
-        if (_closing) return;
-        _hfLinkView.Hide();
-        _web.Show();
-        _web.Focus();
+        _hidingHfLink = true;
+        try
+        {
+            await _hfLinkView.LeaveViewAsync();
+            if (_closing) return;
+            _hfLinkView.Hide();
+            ShowMeshWorkspace();
+            _hfLinkView.SetViewLayout("Back to radio", split: false);
+            _web.Focus();
+        }
+        finally { _hidingHfLink = false; }
     }
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)

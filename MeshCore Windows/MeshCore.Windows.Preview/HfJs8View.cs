@@ -16,6 +16,8 @@ internal sealed partial class HfJs8View : UserControl
     private readonly HfWaterfallView _waterfall = new();
     private const int WaterfallHeight = 205;
     private readonly RowStyle _waterfallRow = new(SizeType.Absolute, WaterfallHeight);
+    private readonly TableLayoutPanel _waterfallArea = new() { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
+    private bool _splitLayout;
     private readonly HfReceiveStatistics _receiveStatistics = new();
     private readonly bool _connectAllowed;
     private readonly Js8PhyLab? _lab;
@@ -246,18 +248,17 @@ internal sealed partial class HfJs8View : UserControl
         layout.Controls.Add(_status, 0, 1);
         _autoRxAudio = Button("Auto RX level", AutoRxAudioAsync);
         _autoRxAudio.Name = "hfLinkAutoRxAudio";
-        var waterfallArea = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
-        waterfallArea.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-        waterfallArea.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        _waterfallArea.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        _waterfallArea.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
         var radioDetails = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
         radioDetails.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         radioDetails.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         _receiveStatistics.Reset(_settings.Station?.Speed, _settings.Station?.MultiDecode == true);
         radioDetails.Controls.Add(_receiveStatistics, 0, 0);
         radioDetails.Controls.Add(CreateAudioControls(), 1, 0);
-        waterfallArea.Controls.Add(_waterfall, 0, 0);
-        waterfallArea.Controls.Add(radioDetails, 1, 0);
-        layout.Controls.Add(waterfallArea, 0, 2);
+        _waterfallArea.Controls.Add(_waterfall, 0, 0);
+        _waterfallArea.Controls.Add(radioDetails, 1, 0);
+        layout.Controls.Add(_waterfallArea, 0, 2);
         _tabs.Name = "hfLinkJs8Tabs";
         _tabs.TabPages.AddRange([_chat, _contacts]);
         if (phy is not null)
@@ -514,6 +515,7 @@ internal sealed partial class HfJs8View : UserControl
         };
         _destination.TextChanged += (_, _) => SetActions();
         _draft.TextChanged += (_, _) => SetActions();
+        SizeChanged += (_, _) => UpdateWorkspaceSizing();
         SendOnEnter(_draft, _send);
         SendOnEnter(_broadcastDraft, _broadcast);
         HfLinkTheme.Apply(this);
@@ -592,9 +594,8 @@ internal sealed partial class HfJs8View : UserControl
     private void RefreshWaterfall()
     {
         _waterfall.Visible = _showWaterfall;
-        _receiveStatistics.Visible = _showWaterfall;
         _audioControls.Visible = _showWaterfall;
-        _waterfallRow.Height = _showWaterfall ? WaterfallHeight : 0;
+        UpdateWorkspaceSizing();
         _waterfallToggle.Text = _showWaterfall ? "Hide waterfall" : "Show waterfall";
         SetAutoRxAction();
         if (!_showWaterfall || !Visible)
@@ -1320,7 +1321,26 @@ internal sealed partial class HfJs8View : UserControl
         }
     }
 
-    internal void SetUndocked(bool undocked) => _back.Text = undocked ? "Dock HFLink" : "Back to radio";
+    internal void SetViewLayout(string backText, bool split)
+    {
+        _back.Text = backText;
+        _splitLayout = split;
+        UpdateWorkspaceSizing();
+    }
+
+    private void UpdateWorkspaceSizing()
+    {
+        // Keep radio controls and a usable message composer in a narrow HFLink pane.
+        bool narrow = _splitLayout && Width < 730;
+        _receiveStatistics.Visible = _showWaterfall && !narrow;
+        _waterfallArea.ColumnStyles[1].SizeType = narrow ? SizeType.Absolute : SizeType.Percent;
+        _waterfallArea.ColumnStyles[1].Width = narrow ? _rxAudio.Width + 16 : 50;
+        _waterfallRow.Height = _showWaterfall
+            ? _splitLayout ? Math.Clamp(Height / 3, 165, WaterfallHeight) : WaterfallHeight : 0;
+        int draftWidth = _splitLayout ? Math.Clamp(Width - 230, 120, 400) : 400;
+        _draft.Width = _broadcastDraft.Width = draftWidth;
+        _status.MaximumSize = _splitLayout ? new Size(Math.Max(120, Width - 36), 0) : Size.Empty;
+    }
 
     private void RefreshBandSelection()
     {

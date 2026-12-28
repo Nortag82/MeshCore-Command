@@ -16,7 +16,7 @@ With **Yaesu FT-450** selected from the Hamlib list, **Tune antenna…** beside 
 
 **Back to radio** keeps HFLink listening while you use MeshCore Command. HFLink remembers the waterfall visibility and **Hide heartbeats** filter when you reopen the app.
 
-Right-click **HFLink** in the board toolbar and select **Undock HFLink** to use it in a separate window. Select **Dock HFLink** in that window to bring it back into MeshCore Command.
+Select **Split view** beside **HFLink** in the board toolbar to open both views side by side. Drag the divider to resize them. Select **Close split view** or the toolbar toggle to return to a full-width MeshCore view while HFLink continues listening. Right-click **HFLink** and select **Undock HFLink** to use a separate window. Select **Dock HFLink** in that window to bring it back into MeshCore Command.
 
 
 ### Icom IC-7610 over USB

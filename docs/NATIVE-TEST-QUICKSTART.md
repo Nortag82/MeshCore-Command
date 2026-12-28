@@ -24,7 +24,7 @@ In **Messages → Channels**, the channel list and conversation header show **Pu
 2. Select a band from the HFLink toolbar. Tune the radio to the displayed frequency in USB.
 3. Choose **CQ…** and confirm to call other JS8 stations. Use **Chat** for public traffic and to read your own outgoing messages. Use **Inbox** for directed messages and **Stats** for two-way contacts.
 
-**Back to radio** keeps HFLink listening while you use MeshCore. Right-click **HFLink** in the main toolbar and select **Undock HFLink** to keep both views open. [HFLink setup and operating guide](HFLINK.md)
+**Back to radio** keeps HFLink listening while you use MeshCore. Select **Split view** beside **HFLink** to keep both views open in one window, or right-click **HFLink** and select **Undock HFLink** for separate windows. [HFLink setup and operating guide](HFLINK.md)
 
 ## Full app backup
 
