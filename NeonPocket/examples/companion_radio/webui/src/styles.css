@@ -515,6 +515,7 @@ body{font-size:13px}
 .monitor-voltage-plot text { fill: #a8bcc7; font-size: 12px; }
 .monitor-voltage-plot .monitor-voltage-grid { stroke-width: 1; }
 .monitor-voltage-plot .monitor-voltage-line { fill: none; stroke-width: 2; }
+.monitor-voltage-gap { fill: none; stroke: #46e99a; stroke-width: 1.5; stroke-dasharray: 5 3; stroke-opacity: .8; vector-effect: non-scaling-stroke; }
 .monitor-voltage-plot .monitor-voltage-empty { margin: 20px; }
 .battery-daylight { fill: #26342e; }
 .monitor-voltage-plot circle { cursor: pointer; }
@@ -589,6 +590,10 @@ body{font-size:13px}
 .monitor-table tbody > tr.monitor-stale, .monitor-table tbody > tr.monitor-stale:hover { background: #321b23; }
 .monitor-table tbody > tr.monitor-stale > th { box-shadow: inset 3px 0 #fb747b; }
 .monitor-stale-label { display: block; margin-top: 2px; color: #ffadb1; }
+.monitor-voltage-arrow { display: inline-flex; align-items: center; gap: 3px; margin-inline-start: 6px; font-weight: 700; vertical-align: middle; }
+.monitor-arrow-glyph { font-size: 16px; line-height: 1; }
+.monitor-voltage-arrow.up { color: #66eca0; }
+.monitor-voltage-arrow.down { color: #ff8992; }
 
 
 /* The history pane scrolls while the column headings stay visible. */

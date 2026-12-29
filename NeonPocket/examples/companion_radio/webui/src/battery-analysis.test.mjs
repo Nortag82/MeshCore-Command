@@ -1,13 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {dailyRecovery,dailyUsage,morningTrend,voltageSummary} from './battery-analysis.js';
+import {dailyRecovery,dailyUsage,morningTrend,voltageGapLimit,voltageSummary} from './battery-analysis.js';
 import {appendPowerReading,integratePower,powerChannel,powerHistory} from './battery-power.js';
 import {DAY,HOUR,daylightDays,daylightIntervals,repeaterCalendar} from './repeater-daylight.js';
 import {decodeTelemetry} from './telemetry.js';
-import {pruneVoltageHistory} from './voltage-history.js';
+import {pruneVoltageHistory,voltageTracePaths} from './voltage-history.js';
 
 const now = Date.UTC(2026, 5, 20, 15);
 const available = [[now - 7 * DAY,3.84],[now - DAY - HOUR,3.73],[now,3.69]];
+
+test('changing to 30-minute polling keeps older readings joined by dashed segments', () => {
+  const points = [0, 6 * HOUR, 9 * HOUR, 9.5 * HOUR].map((time, x) => ({time, x, y: 3 - x}));
+  assert.deepEqual(voltageTracePaths(points, voltageGapLimit(30)), {
+    solid: 'M2 1 L3 0', gaps: 'M0 3 L1 2 M1 2 L2 1'
+  });
+  assert.deepEqual(voltageTracePaths(points.slice(0, 1), voltageGapLimit(30)), {solid: '', gaps: ''});
+});
 
 test('irregular weeks use real elapsed time, report gaps and suppress stale changes', () => {
   const result = voltageSummary(available,now - 7 * DAY,now,HOUR);
@@ -58,6 +66,24 @@ test('morning recovery uses the pre-sunrise median, keeps signed rises, and mark
   const pending = dailyRecovery([[day+5.5*HOUR,3.8]],days,day+DAY+5.1*HOUR);
   assert.equal(pending[0].morningCount,1);
   assert.equal(pending[0].pending,true);
+});
+
+test('24-hour changes follow the latest reading for each date and use elapsed time across DST', () => {
+  const zone = repeaterCalendar('Europe/London');
+  const first = Date.UTC(2026, 2, 28);
+  const days = daylightDays(zone, first, first + 5 * DAY, null, null);
+  const previous = [Date.UTC(2026, 2, 28, 16, 5), 3.91];
+  const current = [Date.UTC(2026, 2, 29, 16), 3.94];
+  const lower = [Date.UTC(2026, 2, 30, 16), 3.9];
+  const same = [Date.UTC(2026, 2, 31, 16), 3.9];
+  const samples = [[Date.UTC(2026, 2, 28, 15), 4.14], previous,
+    [Date.UTC(2026, 2, 29, 8), 4.20], current, lower, same,
+    [Date.UTC(2026, 3, 1, 12), 4.22], [Date.UTC(2026, 3, 1, 16), 4.25]];
+  const rows = dailyRecovery(samples,days,Date.UTC(2026,3,1,13));
+  assert.deepEqual(rows[1].dayChange,{mv:30,current,previous});
+  assert.equal(rows[2].dayChange.mv,-40);
+  assert.equal(rows[3].dayChange.mv,0);
+  assert.equal(rows[4].dayChange,null);
 });
 
 test('repeater daylight and daily coverage follow local DST, independent of browser time zone', () => {

@@ -9,7 +9,8 @@ public static class VersionedInstall
 {
     private sealed record CurrentVersion(int Format, string Version, string Executable);
 
-    public static async Task ActivateAsync(string installRoot, string stagedDirectory, string version, string executable, CancellationToken cancellationToken = default)
+    public static async Task ActivateAsync(string installRoot, string stagedDirectory, string version, string executable,
+        CancellationToken cancellationToken = default, bool reuseVerifiedVersion = false)
     {
         string root = Root(installRoot);
         ValidateVersion(version);
@@ -25,17 +26,26 @@ public static class VersionedInstall
         if (!File.Exists(sourceExecutable) || (File.GetAttributes(sourceExecutable) & FileAttributes.ReparsePoint) != 0) throw new InvalidDataException("The staged application executable is missing or is a link.");
         string versions = Path.Combine(root, "versions"); Directory.CreateDirectory(versions); EnsureDirectory(versions);
         string destination = Path.Combine(versions, version);
-        if (Directory.Exists(destination) || File.Exists(destination)) throw new IOException("This version is already installed.");
         string pointer = Path.Combine(root, "current.json");
         byte[]? oldPointer = null;
+        string? current = null;
         if (File.Exists(pointer))
         {
-            _ = ResolvePointer(root, "current.json");
+            current = ResolvePointer(root, "current.json");
             oldPointer = await File.ReadAllBytesAsync(pointer, cancellationToken);
+        }
+        bool reuse = Directory.Exists(destination);
+        if (reuse || File.Exists(destination))
+        {
+            if (!reuse || !reuseVerifiedVersion || current is null ||
+                !Version.TryParse(Path.GetFileName(Path.GetDirectoryName(current)), out var currentVersion) ||
+                Version.Parse(version) <= currentVersion)
+                throw new IOException("This version is already installed.");
+            await VerifyFilesMatchAsync(staged, destination, cancellationToken);
         }
         cancellationToken.ThrowIfCancellationRequested();
         // A crash here leaves an unused version; it never changes the current pointer.
-        Directory.Move(staged, destination);
+        if (!reuse) Directory.Move(staged, destination);
         try
         {
             if (oldPointer is not null) await WritePointerAsync(root, "previous.json", oldPointer, cancellationToken);
@@ -43,6 +53,7 @@ public static class VersionedInstall
         }
         catch (Exception error)
         {
+            if (reuse) throw;
             // This destination was freshly created by the move above; restore the verified
             // staging directory so a failed activation can be retried without deleting data.
             try { Directory.Move(destination, staged); }
@@ -109,6 +120,11 @@ public static class VersionedInstall
         string installed = Path.Combine(root, "versions", version);
         string expected = Path.Combine(installed, executable);
         if (!string.Equals(current, expected, StringComparison.OrdinalIgnoreCase)) throw new IOException("The selected native version changed; automatic retry stopped.");
+        await VerifyFilesMatchAsync(staged, installed, cancellationToken);
+    }
+
+    private static async Task VerifyFilesMatchAsync(string staged, string installed, CancellationToken cancellationToken)
+    {
         static Dictionary<string, string> Files(string baseDirectory)
         {
             var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);

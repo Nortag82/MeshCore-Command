@@ -28,6 +28,10 @@ internal static class Program
                 if (Version == "0.0.0") throw new InvalidOperationException("The test needs a version newer than 0.0.0.");
                 InstallAsync(root, new Progress<string>(), version: "0.0.0").GetAwaiter().GetResult();
                 string previous = VersionedInstall.ResolveCurrent(root);
+                InstallAsync(root, new Progress<string>()).GetAwaiter().GetResult();
+                string failedCandidate = VersionedInstall.ResolveCurrent(root);
+                if (!VersionedInstall.RollbackIfUnchangedAsync(root, failedCandidate, previous).GetAwaiter().GetResult())
+                    throw new IOException("Could not simulate a rolled-back update.");
                 string launcher = Path.Combine(root, LauncherName);
                 long launcherSize = new FileInfo(launcher).Length;
                 using (var previousLauncher = File.Open(launcher, FileMode.Append)) previousLauncher.WriteByte(0);
@@ -545,7 +549,16 @@ internal static class Program
                 // child of the installation's staging directory; it contains no links.
                 Directory.Delete(staged, recursive: true);
             }
-            else await VersionedInstall.ActivateAsync(target, staged, targetVersion, ApplicationName, cancellationToken);
+            else
+            {
+                await VersionedInstall.ActivateAsync(target, staged, targetVersion, ApplicationName, cancellationToken,
+                    reuseVerifiedVersion: !allowVerifiedResume);
+                // Reactivation leaves the newly staged copy behind. Activation normally moves it.
+                if (Directory.Exists(staged))
+                    try { Directory.Delete(staged, recursive: true); }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                    { System.Diagnostics.Debug.WriteLine(error.Message); }
+            }
             progress.Report("MeshCore Command is installed.");
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }

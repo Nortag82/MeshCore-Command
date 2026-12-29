@@ -8,6 +8,21 @@ export function voltageGapLimit(intervalMinutes) {
   return Math.max(HOUR, (intervalMinutes * 2 + 5) * 60000);
 }
 
+function matchingReading(samples, target) {
+  let match = null;
+  for (const sample of samples) {
+    const distance = Math.abs(sample[0] - target);
+    if (distance <= MATCH_TOLERANCE && (!match || distance < Math.abs(match[0] - target))) match = sample;
+  }
+  return match;
+}
+
+export function voltageChange(samples, latest, period = DAY) {
+  if (!latest) return null;
+  const previous = matchingReading(samples, latest[0] - period);
+  return previous && {mv:millivolts(latest[1] - previous[1]), elapsed:latest[0] - previous[0], previous};
+}
+
 export function voltageSummary(samples, start, now, gapLimit) {
   const latest = samples.at(-1) ?? null;
   const stale = latest !== null && now - latest[0] >= STALE_AFTER;
@@ -20,14 +35,8 @@ export function voltageSummary(samples, start, now, gapLimit) {
   }
   if (now - previous > gapLimit) gaps.push([previous, now]);
   function change(period) {
-    if (!latest || stale) return null;
-    const target = latest[0] - period;
-    let baseline = null;
-    for (const sample of samples) {
-      const distance = Math.abs(sample[0] - target);
-      if (distance <= MATCH_TOLERANCE && (!baseline || distance < Math.abs(baseline[0] - target))) baseline = sample;
-    }
-    return baseline && {mv: millivolts(latest[1] - baseline[1]), elapsed: latest[0] - baseline[0]};
+    const result = stale ? null : voltageChange(samples, latest, period);
+    return result && {mv:result.mv, elapsed:result.elapsed};
   }
   return {latest, stale, points, gaps, day: change(DAY), week: change(7 * DAY)};
 }
@@ -43,12 +52,18 @@ function millivolts(delta) { return Math.round(delta * 1000); }
 export function dailyRecovery(samples, days, now) {
   const measurements = days.map(day => {
     const pre = [], light = [];
-    for (const [time, voltage] of samples) {
-      if (time > now || !Number.isFinite(day.rise)) continue;
+    let latest = null;
+    for (const sample of samples) {
+      const [time, voltage] = sample;
+      if (time > now) continue;
+      if (time >= day.start && time < day.end && (!latest || time >= latest[0])) latest = sample;
+      if (!Number.isFinite(day.rise)) continue;
       if (time >= day.rise - HOUR && time < day.rise) pre.push(voltage);
       if (time >= day.rise && time < day.set) light.push(voltage);
     }
-    return {...day, morning: median(pre), morningCount: pre.length,
+    const change = voltageChange(samples, latest);
+    const dayChange = change && {mv:change.mv, current:latest, previous:change.previous};
+    return {...day, dayChange, morning: median(pre), morningCount: pre.length,
       peak: light.length ? Math.max(...light) : null, peakCount: light.length};
   });
   return measurements.slice(0, -1).map((day, index) => {

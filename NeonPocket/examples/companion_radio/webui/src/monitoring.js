@@ -2,11 +2,11 @@ import {sendFloodMessage} from './flood-message.js';
 import {requestFloodTelemetry} from './telemetry-request.js';
 import {tracePathFor,formatContactRole,matchesContact} from './contacts.js';
 import {decodeTelemetry,estimateSingleCell,renderTelemetry} from './telemetry.js';
-import {pruneVoltageHistory,addVoltageReading,deviceVoltage,voltageGraphGeometry} from './voltage-history.js';
+import {pruneVoltageHistory,addVoltageReading,deviceVoltage,voltageGraphGeometry,voltageTracePaths} from './voltage-history.js';
 import {createVoltageViewer} from './monitor-voltage-viewer.js';
 import {appendPowerReading,powerHistory} from './battery-power.js';
 import {coordinates} from './repeater-daylight.js';
-import {voltageGapLimit} from './battery-analysis.js';
+import {STALE_AFTER,voltageChange,voltageGapLimit} from './battery-analysis.js';
 export function createMonitoring({state,getConnection,exclusive,hex,Constants,addMessage,persistHistory,renderMessages,toast,readRepeaterClock,onChange=()=>{}}) {
  const $=id=>document.getElementById(id),actions=['ping','trace','telemetry'];let node='',entries=[],busy=false,globalSchedule={enabled:false,interval:30,next:{}};
  const voltageViewer = createVoltageViewer({
@@ -43,7 +43,8 @@ export function createMonitoring({state,getConnection,exclusive,hex,Constants,ad
  function askPassword(name){return new Promise(resolve=>{const d=$('monitor-password-dialog'),input=$('monitor-password');input.value='';$('monitor-password-error').textContent='';$('monitor-password-question').textContent=`Enter the admin password for ${name}, or add it without a password.`;let done=false;const finish=v=>{if(done)return;done=true;d.close();input.value='';resolve(v)};$('monitor-password-confirm').onclick=()=>{if(!input.value){$('monitor-password-error').textContent='Enter a password or choose Add without password.';return}finish(input.value)};$('monitor-password-skip').onclick=()=>finish('');$('monitor-password-cancel').onclick=()=>finish(null);d.oncancel=e=>{e.preventDefault();finish(null)};d.showModal();input.focus()})}
  const el=(tag,cls,value)=>{const x=document.createElement(tag);if(cls)x.className=cls;if(value!==undefined)x.textContent=value;return x};
  function voltageChart(entry, name) {
-  const graph = voltageGraphGeometry(entry.voltage, Date.now(), voltageGapLimit(telemetryInterval(entry)));
+  const gapLimit = voltageGapLimit(telemetryInterval(entry));
+  const graph = voltageGraphGeometry(entry.voltage, Date.now(), gapLimit);
   const button = el('button', 'monitor-voltage-open monitor-sparkline');
   button.type = 'button';
   button.title = 'Open Battery & Solar';
@@ -58,13 +59,22 @@ export function createMonitoring({state,getConnection,exclusive,hex,Constants,ad
   svg.setAttribute('viewBox', '25 5 270 66');
   svg.setAttribute('preserveAspectRatio', 'none');
   svg.setAttribute('aria-hidden', 'true');
-  const line = document.createElementNS(ns, 'path');
-  line.setAttribute('class', 'monitor-voltage-line');
-  const linked = new Set(graph.segments.flat());
-  const segments = graph.segments.map(([a,b]) => `M${a.x} ${a.y} L${b.x} ${b.y}`);
-  for (const point of graph.points) if (!linked.has(point)) segments.push(`M${point.x} ${point.y} h.1`);
-  line.setAttribute('d', segments.join(' '));
-  svg.append(line);
+  const {solid,gaps} = voltageTracePaths(graph.points, gapLimit);
+  for (const [path, name] of [[gaps,'monitor-voltage-gap'],[solid,'monitor-voltage-line']]) {
+   if (!path) continue;
+   const line = document.createElementNS(ns, 'path');
+   line.setAttribute('class', name);
+   line.setAttribute('d', path);
+   svg.append(line);
+  }
+  if (graph.points.length === 1) {
+   const dot = document.createElementNS(ns, 'circle'), [point] = graph.points;
+   dot.setAttribute('cx', point.x);
+   dot.setAttribute('cy', point.y);
+   dot.setAttribute('r', '4');
+   dot.setAttribute('class', 'monitor-voltage-dot');
+   svg.append(dot);
+  }
   button.append(svg);
   return button;
  }
@@ -130,6 +140,21 @@ export function createMonitoring({state,getConnection,exclusive,hex,Constants,ad
     const estimate = el('span', '', ` · ~${percent}%`);
     estimate.title = 'Estimated charge for a single Li-ion cell';
     voltageCell.append(estimate);
+   }
+   const latestVoltage = entry.voltage?.at(-1);
+   if (latestVoltage && now < latestVoltage[0] + STALE_AFTER) {
+    const change = voltageChange(entry.voltage, latestVoltage);
+    if (change?.mv) {
+     const rising = change.mv > 0;
+     const arrow = el('span', rising ? 'monitor-voltage-arrow up' : 'monitor-voltage-arrow down');
+     const signedVolts = `${rising ? '+' : '−'}${(Math.abs(change.mv) / 1000).toFixed(2)} V`;
+     arrow.append(el('span', 'monitor-arrow-glyph', rising ? '↑' : '↓'), el('span', '', signedVolts));
+     arrow.title = `Voltage ${rising ? 'rose' : 'fell'} by ${Math.abs(change.mv)} mV over ${(change.elapsed / 3600000).toFixed(1)} h`;
+     arrow.setAttribute('role', 'img');
+     arrow.setAttribute('aria-label', arrow.title);
+     voltageCell.append(arrow);
+     nextStaleAt = Math.min(nextStaleAt, latestVoltage[0] + STALE_AFTER);
+    }
    }
    const trend = row.insertCell();
    if (contact?.type === 2 || entry.voltage?.length) trend.append(voltageChart(entry, name));

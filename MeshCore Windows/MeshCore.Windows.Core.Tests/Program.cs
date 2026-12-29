@@ -829,6 +829,18 @@ try
     Check(VersionedInstall.ResolveCurrent(isolatedInstall) == updatedPath, "Rejected rollback preserves the active version");
     Check(await VersionedInstall.RollbackIfUnchangedAsync(isolatedInstall, updatedPath, currentPath), "Conditional rollback restores the previous version");
     Check(VersionedInstall.ResolveCurrent(isolatedInstall) == currentPath, "Conditional rollback restores the correct pointer");
+    await ThrowsAsync<IOException>(() => VersionedInstall.ActivateAsync(isolatedInstall, resumeStage, "1.0.1", "app.exe",
+        reuseVerifiedVersion: true));
+    Check(VersionedInstall.ResolveCurrent(isolatedInstall) == currentPath && File.ReadAllText(updatedPath) == "synthetic executable",
+        "Retry rejects an inactive version that does not match the staged package");
+    string retryStage = await InstallPackage.StageAsync(packagePath, Path.Combine(isolatedInstall, "staging"));
+    await VersionedInstall.ActivateAsync(isolatedInstall, retryStage, "1.0.1", "app.exe", reuseVerifiedVersion: true);
+    Check(VersionedInstall.ResolveCurrent(isolatedInstall) == updatedPath && Directory.Exists(retryStage),
+        "Retry reactivates a matching inactive version and keeps the staged copy available for cleanup");
+    await ThrowsAsync<IOException>(() => VersionedInstall.ActivateAsync(isolatedInstall, retryStage, "1.0.1", "app.exe",
+        reuseVerifiedVersion: true));
+    Check(await VersionedInstall.RollbackIfUnchangedAsync(isolatedInstall, updatedPath, currentPath),
+        "A reactivated version can still roll back to the previous active version");
     await VersionedInstall.RollbackAsync(isolatedInstall);
     await VersionedInstall.RollbackAsync(isolatedInstall);
     Check(VersionedInstall.ResolveCurrent(isolatedInstall) == currentPath, "Rollback restores the previous version pointer");

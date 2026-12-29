@@ -42,6 +42,16 @@ export function addVoltageReading(samples, decoded, time = Date.now(), archive =
   return pruneVoltageHistory(voltage === null ? samples : [...(Array.isArray(samples) ? samples : []), [time, voltage]], time, archive);
 }
 
+export function voltageTracePaths(points, gapLimit) {
+  const solid = [], gaps = [];
+  for (let index = 1; index < points.length; index++) {
+    const a = points[index - 1], b = points[index];
+    const path = `M${a.x} ${a.y} L${b.x} ${b.y}`;
+    (b.time - a.time > gapLimit ? gaps : solid).push(path);
+  }
+  return {solid: solid.join(' '), gaps: gaps.join(' ')};
+}
+
 export function voltageGraphGeometry(samples, now = Date.now(), gapMs = 3600000, start = now - WEEK_MS) {
   const archive = start < now - WEEK_MS;
   const points = pruneVoltageHistory(samples, now, archive).filter(([time]) => time >= start);

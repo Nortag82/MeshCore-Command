@@ -1,4 +1,4 @@
-import {voltageRangeStart} from './voltage-history.js';
+import {voltageRangeStart,voltageTracePaths} from './voltage-history.js';
 import {DAY,HOUR,coordinates,daylightDays,daylightIntervals,repeaterCalendar,validTimeZone} from './repeater-daylight.js';
 import {dailyRecovery,dailyUsage,morningTrend,voltageGapLimit,voltageSummary} from './battery-analysis.js';
 import {integratePower,powerChannel} from './battery-power.js';
@@ -100,7 +100,14 @@ function table(root, label, columns, rows) {
   }
   for (const values of rows) {
     const row = body.insertRow();
-    for (const value of values) row.insertCell().textContent = value;
+    for (const value of values) {
+      const cell = row.insertCell();
+      if (typeof value === 'string') cell.textContent = value;
+      else {
+        cell.textContent = value.text;
+        cell.title = value.title;
+      }
+    }
   }
   root.replaceChildren(el);
 }
@@ -142,13 +149,9 @@ function drawChart(plot, points, start, now, gapLimit, daylight, zoned, selected
     svg.append(svgElement('line',{x1:offset,x2:offset,y1:top,y2:bottom,class:'monitor-voltage-grid'}));
     svg.append(svgElement('text',{x:offset,y:bottom+21,'text-anchor':i===0?'start':i===ticks?'end':'middle'},axisFormat.format(time)));
   }
-  let previous = null;
-  const commands = points.map(([time,voltage]) => {
-    const mark = previous !== null && time - previous <= gapLimit ? 'L' : 'M';
-    previous = time;
-    return `${mark}${x(time)} ${y(voltage)}`;
-  });
-  svg.append(svgElement('path',{d:commands.join(' '),class:'monitor-voltage-line'}));
+  const {solid,gaps} = voltageTracePaths(points.map(([time,voltage]) => ({time,x:x(time),y:y(voltage)})), gapLimit);
+  if (gaps) svg.append(svgElement('path',{d:gaps,class:'monitor-voltage-gap'}));
+  if (solid) svg.append(svgElement('path',{d:solid,class:'monitor-voltage-line'}));
   const format = new Intl.DateTimeFormat(undefined,{timeZone:zoned,dateStyle:'medium',timeStyle:'short'});
   for (const [time,voltage] of points) {
     const label = `${format.format(time)} · ${voltage.toFixed(2)} V · ${zoned}`;
@@ -161,12 +164,21 @@ function drawChart(plot, points, start, now, gapLimit, daylight, zoned, selected
   return `${low.toFixed(2)}–${high.toFixed(2)} V`;
 }
 
-function showRecovery(rows, hasDaylight) {
+function showRecovery(rows, timeZone, hasDaylight) {
   const root = $('battery-mornings');
-  $('battery-mornings-note').textContent = hasDaylight
-    ? 'Morning is the median of readings in the hour before sunrise or the configured daylight start. The peak is the highest observed daylight reading. Voltage also varies with load, temperature and battery recovery.'
-    : 'Set the repeater’s time zone and location or daylight window in Battery & Solar settings for morning comparisons.';
-  if (!hasDaylight) { root.replaceChildren(); return; }
+  const note = $('battery-mornings-note');
+  note.textContent = `24-hour change compares the latest reading for each date (${timeZone}) with the closest reading to 24 hours earlier, within two hours of that target.`;
+  note.textContent += hasDaylight
+    ? ' Pre-sunrise voltage is the median in the hour before sunrise or the configured daylight start. Voltage also varies with load, temperature and battery recovery.'
+    : ' Set the repeater location or daylight window to see sunrise and daylight measurements.';
+  const stamp = new Intl.DateTimeFormat(undefined,{timeZone,dateStyle:'short',timeStyle:'short'});
+  const change = value => {
+    if (!value) return '—';
+    const reading = ([time,v]) => `${stamp.format(time)} · ${v.toFixed(2)} V`;
+    const sign = value.mv > 0 ? '+' : value.mv < 0 ? '−' : '';
+    return {text:`${sign}${(Math.abs(value.mv) / 1000).toFixed(2)} V`,
+      title:`${reading(value.previous)} → ${reading(value.current)} · ${hours(value.current[0] - value.previous[0])} elapsed · ${timeZone}`};
+  };
   const volts = value => value === null ? 'Not enough data' : value.toFixed(2);
   const quality = day => {
     const flags = [];
@@ -175,9 +187,14 @@ function showRecovery(rows, hasDaylight) {
     if ([day.morningCount,day.nextCount,day.peakCount].includes(1)) flags.push('Sparse');
     return flags.join(' · ') || 'Morning and daylight observed';
   };
-  table(root,'Daily battery recovery',['Date','Pre-sunrise V','Daytime peak V','Daylight rise (mV)','Next pre-sunrise V','Net change (mV)','Data quality'],
-    [...rows].reverse().map(day => [dayLabel(day.date),volts(day.morning),volts(day.peak),signed(day.riseMv,'mV'),
-      volts(day.nextMorning),signed(day.netMv,'mV'),quality(day)]));
+  const columns = ['Date','24-hour change'];
+  if (hasDaylight) columns.push('Pre-sunrise V','Daytime peak V','Daylight rise (mV)','Next pre-sunrise V','Net change (mV)','Data quality');
+  table(root,'Daily battery recovery',columns,[...rows].reverse().map(day => {
+    const values = [dayLabel(day.date),change(day.dayChange)];
+    if (hasDaylight) values.push(volts(day.morning),volts(day.peak),signed(day.riseMv,'mV'),
+      volts(day.nextMorning),signed(day.netMv,'mV'),quality(day));
+    return values;
+  }));
 }
 
 const dayLabel = date => new Date(date).toLocaleDateString(undefined,{timeZone:'UTC',day:'numeric',month:'short',year:'numeric'});
@@ -261,8 +278,8 @@ export function createVoltageViewer({save, getLocation, getInterval}) {
       ['Morning-to-morning',hasDaylight?morningTrend(rows,today,summary.stale):'Insufficient data'],
       ['Selected voltage range',plotRange??'—'],['Coverage', `${summary.points.length} readings · ${summary.gaps.length} significant ${summary.gaps.length===1?'gap':'gaps'}${summary.gaps.length?` · longest ${duration(Math.max(...summary.gaps.map(([a,b])=>b-a)))}`:''}`]
     ]);
-    $('battery-chart-legend').textContent = `${hasDaylight?'Daylight is shaded · ':''}${tz||'UTC'} · Lines break across gaps longer than ${duration(gapLimit)}. Voltage comparisons use a baseline within 2 h of the target and a latest reading less than 24 h old. Morning trend uses two consecutive mornings with at least two readings each and a ±20 mV stable band.`;
-    showRecovery(rows.filter(day => day.date >= first),hasDaylight);
+    $('battery-chart-legend').textContent = `${hasDaylight?'Daylight is shaded · ':''}${tz||'UTC'} · Dashed lines connect readings across gaps longer than ${duration(gapLimit)}. Voltage comparisons use a baseline within 2 h of the target and a latest reading less than 24 h old. Morning trend uses two consecutive mornings with at least two readings each and a ±20 mV stable band.`;
+    showRecovery(rows.filter(day => day.date >= first),tz || 'UTC',hasDaylight);
     showUsage(settings);
     showPower(settings,entry.power ?? [],days.filter(day=>day.date>=first && day.date<=today),Math.min(2*HOUR,gapLimit),tz,now);
     if (lastRender?.power !== entry.power) {
