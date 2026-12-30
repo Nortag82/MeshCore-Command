@@ -211,7 +211,7 @@ SOFTWARE.
           <div class="conversation">
             <div class="conversation-head">
               <div class="avatar" id="conversation-avatar">#</div>
-              <div class="conversation-identity"><strong id="conversation-title">Choose a conversation</strong><small id="conversation-subtitle">Channel or direct contact</small></div><div id="conversation-unread-actions" class="conversation-unread-actions" hidden><button type="button" class="secondary-button" id="conversation-jump-unread">Go to unread</button><button type="button" class="secondary-button" id="conversation-mark-read">Mark all read</button></div><button type="button" class="secondary-button" id="channel-mute" hidden aria-pressed="false">Mute channel</button><button type="button" class="secondary-button" id="conversation-share-channel" hidden>Share channel</button><button type="button" class="secondary-button" id="conversation-edit" hidden>Edit</button><button type="button" class="secondary-button" id="conversation-delete" hidden>Delete</button>
+              <div class="conversation-identity"><strong id="conversation-title">Choose a conversation</strong><small id="conversation-subtitle">Channel or direct contact</small></div><div id="conversation-unread-actions" class="conversation-unread-actions" hidden><button type="button" class="secondary-button" id="conversation-jump-unread">Go to unread</button><button type="button" class="secondary-button" id="conversation-mark-read">Mark all read</button></div><button type="button" class="secondary-button" id="channel-mute" hidden aria-pressed="false">Mute channel</button><button type="button" class="secondary-button" id="conversation-share-channel" hidden>Share channel</button><button type="button" class="secondary-button" id="conversation-auto-reply" hidden>Auto-reply off</button><button type="button" class="secondary-button" id="conversation-edit" hidden>Edit</button><button type="button" class="secondary-button" id="conversation-delete" hidden>Delete</button>
             </div>
             <form id="conversation-edit-form" class="conversation-edit-form" hidden><strong id="conversation-edit-title">Edit conversation</strong><label id="conversation-name-label" for="conversation-edit-name">Name</label><input id="conversation-edit-name" maxlength="60" autocomplete="off"><div id="conversation-channel-fields" hidden><label for="conversation-edit-key">New shared key (optional)</label><input id="conversation-edit-key" type="password" autocomplete="off" placeholder="Leave blank to keep current key"><p class="quiet">The name and key are saved to this radio. Changing a key changes which channel you can hear. A hashtag channel name derives its key; enter the correct new key if renaming it.</p></div><div id="conversation-room-fields" hidden><label for="conversation-room-password">New room password (optional)</label><input id="conversation-room-password" type="password" autocomplete="new-password" placeholder="Leave blank to keep current password"><label><input id="conversation-room-save" type="checkbox" checked> Save new password securely on this PC</label></div><p id="conversation-edit-help" class="quiet"></p><div class="action-buttons"><button type="submit" class="primary-button">Save changes</button><button type="button" class="secondary-button" id="conversation-edit-cancel">Cancel</button></div><p id="conversation-edit-status" aria-live="polite"></p></form><div class="message-list" id="message-list"><div class="welcome-bubble">Select a channel or contact to start talking across the mesh.</div></div><div class="message-menu" id="message-menu" role="menu" aria-label="Message actions" hidden><button type="button" id="message-menu-copy" role="menuitem">Copy text</button><button type="button" id="message-menu-contact" role="menuitem">Find or add sender</button><button type="button" id="message-menu-reply" role="menuitem">Reply to message</button><button type="button" id="message-menu-like" role="menuitem">👍 Send thumbs up</button><button type="button" id="message-menu-correct" role="menuitem">Edit and send a correction</button><button type="button" id="message-menu-delete" role="menuitem">Delete from this PC</button></div>
             <form class="composer" id="composer">
@@ -473,6 +473,27 @@ SOFTWARE.
         <button class="primary-button" id="contact-link-save" type="submit" disabled>Add contact</button>
         <button class="secondary-button" id="contact-link-close" type="button">Close</button>
       </div>
+    </form>
+  </dialog>
+
+  <dialog class="network-dialog auto-reply-dialog" id="auto-reply-dialog" aria-labelledby="auto-reply-title">
+    <h2 id="auto-reply-title">Keyword auto-reply</h2>
+    <p id="auto-reply-target"></p>
+    <form id="auto-reply-form">
+      <label class="auto-reply-check"><input id="auto-reply-enabled" type="checkbox"> Enable for this conversation</label>
+      <label for="auto-reply-keyword">Keyword or phrase</label>
+      <input id="auto-reply-keyword" maxlength="64" autocomplete="off" placeholder="e.g. radio check">
+      <label for="auto-reply-template">Full reply text</label>
+      <textarea id="auto-reply-template" rows="3" maxlength="1024" aria-describedby="auto-reply-template-help" placeholder="e.g. RX in Helensburgh · {hops} hops · SNR {snr} dB"></textarea>
+      <div class="action-buttons">
+        <button type="button" class="secondary-button" data-reply-field="{hops}">Insert hop count</button>
+        <button type="button" class="secondary-button" data-reply-field="{snr}">Insert SNR</button>
+      </div>
+      <p class="quiet" id="auto-reply-template-help">Edit or remove any text, including [Auto]. The fields insert numbers so you can write your own labels and units.</p>
+      <div class="auto-reply-sample"><strong>Example reply</strong><output id="auto-reply-preview" for="auto-reply-template"></output></div>
+      <p class="quiet">Matches ignore case. Replies go to this conversation while Command is connected, up to once per minute here. Muting notifications does not turn off replies.</p>
+      <p id="auto-reply-error" class="error" aria-live="polite"></p>
+      <div class="action-buttons"><button type="submit" class="primary-button">Save auto-reply</button><button type="button" class="secondary-button" id="auto-reply-close">Cancel</button></div>
     </form>
   </dialog>
 

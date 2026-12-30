@@ -5,6 +5,7 @@ import {createSettingsLocationMap} from './settings-location-map.js';
 import {setRadioLocation} from './radio-location.js';
 import {rebootLocalRadio} from './radio-reboot.js';
 import {channelMessageParts,channelSender,parseContactCard,importContactCard} from './channel-contact.js';
+import {createAutoReplyRules,DEFAULT_REPLY_TEMPLATE,renderAutoReply} from './conversation-auto-reply.js';
 import {createMessageTable,createMessageRow} from './message-table.js';
 import {channelTypeLabels, describeChannel, publicChannelSecret, hashtagChannelSecret, parseChannelSecret,
   parseChannelInvite, channelShareDetails} from './channel-details.js';
@@ -367,6 +368,8 @@ secureGroups = createSecureGroups({state,secureComs,hex,onChange:()=>secureComs.
 $("secure-verified").addEventListener("change",()=>secureGroups.refresh());
 const commandDiscovery = createCommandDiscovery({state,getConnection:()=>connection,exclusive,hex,refreshContacts,secureComs});
 const roomTools = createRoomTools();
+const autoReplyRules = createAutoReplyRules({storage:window.localStorage,getOwner:historyKey});
+let autoReplyPending = false;
 const monitoring = createMonitoring({state,getConnection:()=>connection,exclusive,hex,Constants,addMessage,persistHistory,renderMessages,toast,readRepeaterClock:(contact,sync)=>repeaterTools.monitoringClock(contact,sync),onChange:()=>renderHome()});
 const contactsTools = createContactsTools({state, getConnection: () => connection, exclusive, toast, hex, refreshContacts, selectTarget, showView, addMessage, Constants, favorites, unreadCountsByConversation});
 favorites.subscribe(() => { repeaterTools.render(); contactsTools.render(); });
@@ -653,7 +656,13 @@ function saveConversationLabel(key, label) {
   if (label) labels[key]=label; else delete labels[key];
   localStorage.setItem(store,JSON.stringify(labels));
 }
-const describeChannels = channels => Promise.all(channels.filter(channel => channel.name).map(describeChannel));
+const describeChannels = channels => Promise.all(channels.filter(channel => channel.name).map(async channel => {
+  const described = await describeChannel(channel);
+  if (crypto.subtle && channel.secret?.length === 16 && channel.secret.some(byte => byte !== 0)) {
+    described.replyFingerprint = hex(new Uint8Array(await crypto.subtle.digest('SHA-256',channel.secret)));
+  }
+  return described;
+}));
 const channelTypeLabel = channel => channelTypeLabels[channel.type] || channelTypeLabels.channel;
 
 function channelDisplayName(name) { return name === 'Public' ? '#Public' : name || 'Unnamed channel'; }
@@ -752,6 +761,7 @@ function ingestWaiting(item) {
     const key = targetForContactPrefix(message.pubKeyPrefix);
     const added = addMessage({ id: messageId("dm", hex(message.pubKeyPrefix), message.senderTimestamp, message.authorPrefix ? `${hex(message.authorPrefix)}:${message.text}` : message.text), key, text: message.text, authorPrefix: message.authorPrefix ? hex(message.authorPrefix) : undefined, timestamp: message.senderTimestamp, direction: "in", status: "received", unread: true, snr: message.snr, pathLen: message.pathLen });
     if (added && key.startsWith("room:")) roomTools.noteMessage(key);
+    if (added) considerAutoReply(added);
     return;
   }
   if (item.channelMessage) {
@@ -764,6 +774,7 @@ function ingestWaiting(item) {
     if (added) {
       contactHopMap.schedule();
       captureChannelPath(added, message, channel);
+      considerAutoReply(added);
     }
   }
 }
@@ -1221,6 +1232,10 @@ function renderMessages() {
   $("conversation-delete").hidden = !info;
   $("conversation-edit").disabled = !info || !state.connected;
   $("conversation-delete").disabled = !info || !state.connected;
+  const replyId = autoReplyIdentity(info);
+  const replyButton = $("conversation-auto-reply");
+  replyButton.hidden = !replyId;
+  replyButton.textContent = autoReplyRules.get(replyId)?.enabled ? "Auto-reply on" : "Auto-reply off";
   const muteButton = $("channel-mute");
   muteButton.hidden = !info?.channel && !state.selected.startsWith("dm:");
   muteButton.disabled = !historyKey();
@@ -1776,17 +1791,31 @@ async function sendMessage(event, quickText = null) {
   if (encoder.encode(messageText).length > MAX_MESSAGE_BYTES) return toast("Message is over 140 bytes", "error");
   const region = $("region-select").value === "custom" ? $("custom-region").value.trim().replace(/^#/, "") : $("region-select").value;
   if (region !== "default" && (!region || /[\s\x00-\x1f]/.test(region) || encoder.encode(region).length > 30)) return toast("Enter a valid region name of up to 30 bytes", "error");
-  const outgoing = addMessage({ key: state.selected, text: messageText, timestamp: Math.floor(Date.now() / 1000), direction: "out", status: "sending", unread: false });
+  const sending = queueConversationMessage(info,messageText,region);
   if (quickText === null) { input.value = ""; updateComposeCount(); }
+  await sending;
+}
+
+async function queueConversationMessage(info,messageText,region,automatic = null) {
+  const logOutgoing = () => addMessage({key:info.key,text:messageText,timestamp:Math.floor(Date.now()/1000),
+    direction:"out",status:"sending",unread:false});
+  let outgoing = automatic ? null : logOutgoing();
   const sendStarted = Date.now();
   const radio=connection, own=hex(state.self?.publicKey);
   try {
     const response = await exclusive(async () => {
-      const canSend=()=>state.connected&&connection===radio&&!!own&&hex(state.self?.publicKey)===own;
+      const canSend=()=>state.connected&&connection===radio&&!!own&&hex(state.self?.publicKey)===own&&(!automatic||automatic());
       if(!canSend())throw Error('Radio changed; message was not sent.');
+      if (automatic && info.channel) {
+        const live = await radio.getChannel(info.channel.channelIdx);
+        if (live.name !== info.channel.name || !info.channel.secret.every((byte,index) => byte === live.secret?.[index]))
+          throw Error('The channel changed. Refresh the radio before sending an automatic reply.');
+      }
       const override = region !== "default";
       if (override) { const hash = await crypto.subtle.digest("SHA-256", encoder.encode("#" + region)); await radio.setFloodScope(new Uint8Array(hash.slice(0,16))); }
       try {
+        if (!canSend()) throw Error('The conversation changed before sending.');
+        if (automatic) outgoing = logOutgoing();
         return await (info.channel ? radio.sendChannelTextMessage(info.channel.channelIdx, messageText) : sendFloodMessage(radio,info.contact.publicKey,messageText,{canSend,onRouteWarning:message=>toast(message,'warn')}));
       } finally {
         if (override) await radio.clearFloodScope();
@@ -1801,14 +1830,91 @@ async function sendMessage(event, quickText = null) {
       if (early >= 0) { recentAcks.splice(early, 1); outgoing.status = "delivered"; }
     }
     persistHistory();
-    toast("Message queued for " + info.name);
+    if (!automatic) toast("Message queued for " + info.name);
   } catch (error) {
+    if (!outgoing) {
+      if (automatic?.()) toast(error?.message || "Auto-reply failed", "error");
+      return;
+    }
     outgoing.status = "failed";
     persistHistory();
     toast(error?.message || "Message failed", "error");
   }
   renderMessages();
 }
+
+function autoReplyIdentity(info) {
+  if (info?.channel?.replyFingerprint)
+    return JSON.stringify([info.key,info.channel.name,info.channel.replyFingerprint]);
+  if (info?.room && roomTools.targets().some(room => room.key === info.key)) return info.key;
+  return info?.contact?.type === 1 && info.key.startsWith("dm:") ? info.key : "";
+}
+
+function considerAutoReply(message) {
+  if (!incomingNotificationsReady || !state.connected || radioBackupActive || autoReplyPending) return;
+  const info = targetInfo(message.key), key = autoReplyIdentity(info);
+  if (!key) return;
+  const {body,sender} = channelMessageParts(message);
+  const own = hex(state.self?.publicKey);
+  if (info.channel && sender && sender.toLowerCase() === state.self?.name?.trim().toLowerCase()) return;
+  if (info.room && (!message.authorPrefix || own.startsWith(message.authorPrefix))) return;
+  const region = info.channel ? channelScope(info.key) : "default";
+  if (region !== "default" && (!region || /[\s\x00-\x1f]/.test(region) || encoder.encode(region).length > 30)) return;
+  const reply = autoReplyRules.match(key,message,body);
+  if (!reply) return;
+  const current = () => incomingNotificationsReady && !radioBackupActive && reply.isCurrent() &&
+    autoReplyIdentity(targetInfo(message.key)) === key && (!info.channel || channelScope(info.key) === region);
+  autoReplyPending = true;
+  void queueConversationMessage(info,reply.text,region,current).finally(() => { autoReplyPending = false; });
+}
+
+const autoReplyDialog = $("auto-reply-dialog");
+const replyTemplate = $("auto-reply-template");
+let editedReplyTarget = null;
+function updateReplyPreview() {
+  text("auto-reply-preview",renderAutoReply(replyTemplate.value.trim(),{pathLen:0,snr:13.8}) || "Enter reply text to preview it.");
+}
+replyTemplate.oninput = updateReplyPreview;
+for (const button of autoReplyDialog.querySelectorAll("[data-reply-field]")) {
+  button.onclick = () => {
+    replyTemplate.setRangeText(button.dataset.replyField,replyTemplate.selectionStart,replyTemplate.selectionEnd,"end");
+    replyTemplate.focus();
+    updateReplyPreview();
+  };
+}
+$("conversation-auto-reply").onclick = () => {
+  const info = targetInfo(state.selected), key = autoReplyIdentity(info), owner = historyKey();
+  if (!key || !owner) return;
+  const rule = autoReplyRules.get(key);
+  editedReplyTarget = {key,owner,conversation:info.key};
+  text("auto-reply-target",info.name);
+  $("auto-reply-enabled").checked = !!rule?.enabled;
+  $("auto-reply-keyword").value = rule?.keyword || "";
+  replyTemplate.value = rule?.template ?? DEFAULT_REPLY_TEMPLATE;
+  updateReplyPreview();
+  text("auto-reply-error","");
+  autoReplyDialog.showModal();
+};
+$("auto-reply-close").onclick = () => autoReplyDialog.close();
+$("auto-reply-form").onsubmit = event => {
+  event.preventDefault();
+  const target = editedReplyTarget;
+  if (!target || historyKey() !== target.owner || autoReplyIdentity(targetInfo(target.conversation)) !== target.key) {
+    text("auto-reply-error","The radio or conversation changed. Close this dialog and try again.");
+    return;
+  }
+  try {
+    autoReplyRules.save(target.key,{
+      enabled:$("auto-reply-enabled").checked,
+      keyword:$("auto-reply-keyword").value,
+      template:replyTemplate.value
+    });
+    autoReplyDialog.close();
+    renderMessages();
+  } catch (error) {
+    text("auto-reply-error",error?.message || "Could not save auto-reply settings.");
+  }
+};
 
 
 let locationDraftDirty=false,locationDraftOwner='';

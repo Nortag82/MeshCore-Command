@@ -72,6 +72,12 @@ A delivery tick or acknowledgement applies only when the protocol reports one; a
 
 The **TX** and **RX** indicators at the top summarize activity observed by the app. Packet counters update periodically; the indicators are not continuous measurements of radio airtime. A radio acknowledgement does not establish that a person read a message.
 
+### Keyword auto-replies
+
+Open a channel, direct chat or added room and choose **Auto-reply** in the conversation header. Enter a keyword or phrase and write the entire reply. You can change or remove the `[Auto]` prefix on existing rules. Insert `{hops}` for the numeric hop count and `{snr}` for the signal-to-noise ratio in dB. The formatted fields `{hop_count}` and `{signal}` include their labels. For example, `RX in Helensburgh · {hops} hops · SNR {snr} dB` can send `RX in Helensburgh · 0 hops · SNR 13.8 dB`. Check the example reply, then enable and save. Each conversation starts with replies off and keeps its own settings for the connected radio.
+
+Replies go to the same conversation while Command is connected. Signal and hops describe the received packet. For a relayed channel message or a room post, those values can describe the last radio link or the delivery path from the room. Command skips older posts and messages beginning with `[Auto]`, and sends at most one reply per conversation per minute. Muting notifications and disabling auto-replies are separate controls.
+
 ### Room servers
 
 Under **Rooms**, add a known room server and enter its password. You may save the password in Windows Credential Manager. While connected, the app checks added rooms periodically; **Check room now** requests a check. **Load retained history** asks a compatible room server to resend posts it still holds using a known direct route. It cannot recover discarded posts or guarantee every old message is available, and replies can arrive gradually.

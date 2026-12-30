@@ -16,7 +16,7 @@ test('muted channels and contacts retain messages without alerts, including befo
     channelSender(message){return /^([^:]+): /.exec(message.text)?.[1]||''},
     targetInfo:key=>key==='dm:0a0b'?{name:'Friend'}:key==='ch:2'?{name:'#Other'}:null,
     channelKey:c=>`ch:${c.channelIdx}`,hex:a=>Array.from(a,b=>b.toString(16).padStart(2,'0')).join(''),
-    renderMessages(){},renderHome(){},persistHistory(){},contactHopMap:{schedule(){}},
+    renderMessages(){},renderHome(){},persistHistory(){},contactHopMap:{schedule(){}},considerAutoReply(){},
     channelPathCapture:{match:async message=>message.text==='Rover: muted again'?['ab']:undefined},toast(text){toasts.push(text)},
     keywordWatch:{check:(m,options)=>keywords.push(options.muted)},
     window:{__MCC_NOTIFY_BOARD_MESSAGE:label=>board.push(label)},document:{hidden:true},
