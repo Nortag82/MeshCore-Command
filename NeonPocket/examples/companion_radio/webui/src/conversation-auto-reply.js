@@ -1,6 +1,7 @@
 const encoder = new TextEncoder();
 const PREFIX = '[Auto]';
 const MAX_REPLY_BYTES = 140;
+const MAX_SENDER_BYTES = 31;
 const MAX_AGE_MS = 120000;
 const CONVERSATION_INTERVAL_MS = 60000;
 const RADIO_INTERVAL_MS = 10000;
@@ -14,7 +15,19 @@ function templateFor(input) {
   return parts.length ? `${PREFIX} ${parts.join(' · ')}` : '';
 }
 
-export function renderAutoReply(template, {pathLen,snr}) {
+function replySender(name) {
+  if (typeof name !== 'string') return 'unknown station';
+  const cleaned = name.replace(/[\p{Cc}\u2028\u2029]/gu,' ').trim();
+  let result = '', bytes = 0;
+  for (const character of cleaned) {
+    bytes += encoder.encode(character).length;
+    if (bytes > MAX_SENDER_BYTES) break;
+    result += character;
+  }
+  return result.trimEnd() || 'unknown station';
+}
+
+export function renderAutoReply(template, {pathLen,snr,senderName}) {
   const count = pathLen & 63, width = (pathLen >> 6) + 1;
   const hopsKnown = Number.isInteger(pathLen) && pathLen >= 0 && pathLen < 192 && count * width <= 64;
   const signalKnown = Number.isFinite(snr) && Math.abs(snr) <= 128;
@@ -23,9 +36,10 @@ export function renderAutoReply(template, {pathLen,snr}) {
     hops:hopsKnown ? String(count) : 'unknown',
     snr:signal,
     hop_count:hopsKnown ? `${count} ${count === 1 ? 'hop' : 'hops'}` : 'Hops unavailable',
-    signal:signalKnown ? `SNR ${signal} dB` : 'SNR unavailable'
+    signal:signalKnown ? `SNR ${signal} dB` : 'SNR unavailable',
+    callsign:replySender(senderName)
   };
-  return template.replace(/\{(hops|snr|hop_count|signal)\}/g, (_, field) => values[field]);
+  return template.replace(/\{(hops|snr|hop_count|signal|callsign)\}/g, (_, field) => values[field]);
 }
 
 export function validateAutoReply(input) {
@@ -33,7 +47,7 @@ export function validateAutoReply(input) {
   const template = templateFor(input);
   if (keyword.length > 64 || /[\x00-\x1f\x7f]/.test(keyword)) throw Error('Enter a keyword or phrase up to 64 characters.');
   if (/[\x00-\x1f\x7f]/.test(template)) throw Error('Enter the reply on one line.');
-  if (encoder.encode(renderAutoReply(template,{})).length > MAX_REPLY_BYTES)
+  if (encoder.encode(renderAutoReply(template,{senderName:'X'.repeat(MAX_SENDER_BYTES)})).length > MAX_REPLY_BYTES)
     throw Error('Shorten the reply so it fits within 140 UTF-8 bytes, including expanded fields.');
   if (input.enabled && (!keyword || !template)) throw Error('Enter a keyword and the reply you want to send.');
   return {enabled:input.enabled === true,keyword,template};

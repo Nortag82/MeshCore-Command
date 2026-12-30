@@ -719,8 +719,12 @@ function normalizeTargets() {
 }
 
 function roomAuthor(prefix) {
+  return roomAuthorName(prefix) || `Author ${prefix}`;
+}
+
+function roomAuthorName(prefix) {
   const matches = state.contacts.filter((contact) => hex(contact.publicKey).startsWith(prefix));
-  return matches.length === 1 && matches[0].advName ? matches[0].advName : `Author ${prefix}`;
+  return matches.length === 1 ? matches[0].advName : "";
 }
 
 function messageSource(item) {
@@ -1860,7 +1864,8 @@ function considerAutoReply(message) {
   if (info.room && (!message.authorPrefix || own.startsWith(message.authorPrefix))) return;
   const region = info.channel ? channelScope(info.key) : "default";
   if (region !== "default" && (!region || /[\s\x00-\x1f]/.test(region) || encoder.encode(region).length > 30)) return;
-  const reply = autoReplyRules.match(key,message,body);
+  const senderName = info.channel ? sender : info.room ? roomAuthorName(message.authorPrefix) : info.contact.advName;
+  const reply = autoReplyRules.match(key,{...message,senderName},body);
   if (!reply) return;
   const current = () => incomingNotificationsReady && !radioBackupActive && reply.isCurrent() &&
     autoReplyIdentity(targetInfo(message.key)) === key && (!info.channel || channelScope(info.key) === region);
@@ -1872,7 +1877,7 @@ const autoReplyDialog = $("auto-reply-dialog");
 const replyTemplate = $("auto-reply-template");
 let editedReplyTarget = null;
 function updateReplyPreview() {
-  text("auto-reply-preview",renderAutoReply(replyTemplate.value.trim(),{pathLen:0,snr:13.8}) || "Enter reply text to preview it.");
+  text("auto-reply-preview",renderAutoReply(replyTemplate.value.trim(),{pathLen:0,snr:13.8,senderName:"MM0ABC"}) || "Enter reply text to preview it.");
 }
 replyTemplate.oninput = updateReplyPreview;
 for (const button of autoReplyDialog.querySelectorAll("[data-reply-field]")) {

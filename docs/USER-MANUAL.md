@@ -78,6 +78,8 @@ Open a channel, direct chat or added room and choose **Auto-reply** in the conve
 
 Replies go to the same conversation while Command is connected. Signal and hops describe the received packet. For a relayed channel message or a room post, those values can describe the last radio link or the delivery path from the room. Command skips older posts and messages beginning with `[Auto]`, and sends at most one reply per conversation per minute. Muting notifications and disabling auto-replies are separate controls.
 
+Choose **Insert sender callsign** to add `{callsign}` anywhere in the reply. Command uses the sender’s MeshCore name from the channel message or the sender’s matching contact for direct chats and room posts. An unidentified sender appears as `unknown station`. Channel sender names are unverified.
+
 ### Room servers
 
 Under **Rooms**, add a known room server and enter its password. You may save the password in Windows Credential Manager. While connected, the app checks added rooms periodically; **Check room now** requests a check. **Load retained history** asks a compatible room server to resend posts it still holds using a known direct route. It cannot recover discarded posts or guarantee every old message is available, and replies can arrive gradually.
@@ -110,6 +112,8 @@ Search for a repeater on **Repeaters**, select it and log in with its admin pass
 - The repeater advert path-size setting affects that repeater's own adverts. The radio's message path setting is separate; compatibility varies with firmware.
 
 ## 6. Monitoring and word alerts
+
+Failed Monitoring telemetry checks retry up to three times, waiting three minutes after each failure. The **Last telemetry** column shows the retry status and keeps the last successful reading visible. Retries stop after a successful response and wait for Command to reconnect if the radio goes offline.
 
 On **Monitoring**, add a known chat contact or repeater. The table sorts by last contact, using the latest advert or successful check. Rows turn red after 13 hours. A node with no recorded contact shows Unknown. Select **Details** for check results, manual checks, and scheduling. Expand **Global telemetry schedule** to enable periodic telemetry for all monitored nodes, including nodes added later; it is independent of per-node ping and trace schedules. Requests are processed one at a time while Command is open and connected. Monitoring clears the saved path before telemetry requests so the radio can send by flood; after repeater login it clears the path again because login can teach a new route. The telemetry details report the route the radio actually used when available. The radio may learn a new path later; a flood request does not guarantee a reply and uses shared airtime. Expand **Repeater time** for **Read time**, **Sync to PC** and any diagnostic details; these require an active admin login or saved password. A repeater may reject a backwards time correction; the displayed time is the last reading, not a live clock. Checks run only while the app is open and connected. The Voltage column shows estimated charge next to the reading when it falls within the range for a single Li-ion cell. A green up arrow or red down arrow shows the signed change in device voltage over about 24 hours. Hover over it for the actual elapsed time.
 

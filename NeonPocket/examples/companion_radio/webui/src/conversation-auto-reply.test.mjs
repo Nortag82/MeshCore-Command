@@ -30,6 +30,15 @@ test('sends the full template verbatim with fields in any order and preserves ol
   assert.throws(() => validateAutoReply({...config,template:'a'.repeat(134)+'{hops}'}),/140 UTF-8 bytes/);
 });
 
+test('fills callsign using safe sender text and reserves space for a maximum-length name', () => {
+  const template = '@{callsign}, heard you ({snr} dB)';
+  assert.equal(renderAutoReply(template,{senderName:'MM0ABC',snr:13.8}),'@MM0ABC, heard you (13.8 dB)');
+  assert.equal(renderAutoReply(template,{snr:13.8}),'@unknown station, heard you (13.8 dB)');
+  assert.equal(renderAutoReply('{callsign}',{senderName:'A\n{snr}'}),'A {snr}');
+  assert.equal(renderAutoReply('{callsign}',{senderName:'é'.repeat(20)}),'é'.repeat(15));
+  assert.throws(() => validateAutoReply({...rule,template:'x'.repeat(110)+'{callsign}'}),/140 UTF-8 bytes/);
+});
+
 test('rules are opt-in per conversation and radio, with freshness and pacing checks', () => {
   const values = new Map();
   const storage = {getItem:key=>values.get(key),setItem:(key,value)=>values.set(key,value)};
@@ -56,10 +65,11 @@ test('rules are opt-in per conversation and radio, with freshness and pacing che
 
 test('live channel, direct and room replies use the existing send paths and skip own room posts', async () => {
   const app = readFileSync(new URL('./app.js',import.meta.url),'utf8');
-  const code = app.slice(app.indexOf('async function queueConversationMessage('),app.indexOf('const autoReplyDialog'));
+  const code = app.slice(app.indexOf('function roomAuthorName('),app.indexOf('function messageSource(')) +
+    app.slice(app.indexOf('async function queueConversationMessage('),app.indexOf('const autoReplyDialog'));
   const own = 'ac'.repeat(32);
   const channel = {channelIdx:3,name:'#scotland',secret:[1],replyFingerprint:'abc'};
-  const direct = {key:'dm:friend',name:'Friend',contact:{type:1,publicKey:'contact'}};
+  const direct = {key:'dm:friend',name:'Friend',contact:{type:1,publicKey:'contact',advName:'MM0DIR'}};
   const room = {key:'room:server',name:'Room',room:{},contact:{type:3,publicKey:'server'}};
   const group = {key:'ch:3',name:channel.name,channel};
   const targets = new Map([group,direct,room].map(info=>[info.key,info]));
@@ -69,7 +79,7 @@ test('live channel, direct and room replies use the existing send paths and skip
   const autoReplyRules = createAutoReplyRules({storage,getOwner:()=>own,now:()=>now});
   const context = vm.createContext({
     autoReplyRules,autoReplyPending:false,incomingNotificationsReady:true,radioBackupActive:false,
-    state:{connected:true,self:{publicKey:own,name:'My Radio'}},
+    state:{connected:true,self:{publicKey:own,name:'My Radio'},contacts:[{publicKey:'00112233'.padEnd(64,'0'),advName:'MM0RM'}]},
     targetInfo:key=>targets.get(key),roomTools:{targets:()=>[room]},hex:key=>key,channelMessageParts,
     channelScope:()=> 'default', encoder, exclusive:fn=>fn(), recentAcks:[],
     connection:{getChannel:async()=>channel,sendChannelTextMessage:async(...args)=>sent.push(args)},
@@ -77,7 +87,9 @@ test('live channel, direct and room replies use the existing send paths and skip
     addMessage:message=>{history.push(message);return message}, persistHistory(){},renderMessages(){},toast(){}
   });
   vm.runInContext(code,context);
-  for (const info of targets.values()) autoReplyRules.save(context.autoReplyIdentity(info),rule);
+  for (const info of targets.values()) {
+    autoReplyRules.save(context.autoReplyIdentity(info),{...rule,template:'{callsign}, heard you · {hop_count} · {signal}'});
+  }
   const say = async (key,text,authorPrefix) => {
     context.considerAutoReply({key,text,authorPrefix,direction:'in',timestamp:Math.floor(now/1000),pathLen:2,snr:-9});
     await new Promise(resolve=>setImmediate(resolve));
@@ -91,7 +103,10 @@ test('live channel, direct and room replies use the existing send paths and skip
   await say(direct.key,'radio check');
   now += 11000;
   await say(room.key,'radio check','00112233');
-  const reply = '[Auto] Heard you · 2 hops · SNR -9 dB';
-  assert.deepEqual(sent,[[3,reply],['contact',reply],['server',reply]]);
+  const reply = ', heard you · 2 hops · SNR -9 dB';
+  assert.deepEqual(sent,[[3,'Other'+reply],['contact','MM0DIR'+reply],['server','MM0RM'+reply]]);
   assert.deepEqual(history.map(row=>[row.key,row.status]),[[group.key,'queued'],[direct.key,'queued'],[room.key,'queued']]);
+  now += 61000;
+  await say(room.key,'radio check','deadbeef');
+  assert.deepEqual(sent.at(-1),['server','unknown station'+reply]);
 });

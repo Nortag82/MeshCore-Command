@@ -486,10 +486,11 @@ SOFTWARE.
       <label for="auto-reply-template">Full reply text</label>
       <textarea id="auto-reply-template" rows="3" maxlength="1024" aria-describedby="auto-reply-template-help" placeholder="e.g. RX in Helensburgh · {hops} hops · SNR {snr} dB"></textarea>
       <div class="action-buttons">
+        <button type="button" class="secondary-button" data-reply-field="{callsign}">Insert sender callsign</button>
         <button type="button" class="secondary-button" data-reply-field="{hops}">Insert hop count</button>
         <button type="button" class="secondary-button" data-reply-field="{snr}">Insert SNR</button>
       </div>
-      <p class="quiet" id="auto-reply-template-help">Edit or remove any text, including [Auto]. The fields insert numbers so you can write your own labels and units.</p>
+      <p class="quiet" id="auto-reply-template-help">Edit or remove any text, including [Auto]. {callsign} uses the sender’s MeshCore name, or “unknown station” if unavailable. Hop count and SNR fields insert numbers.</p>
       <div class="auto-reply-sample"><strong>Example reply</strong><output id="auto-reply-preview" for="auto-reply-template"></output></div>
       <p class="quiet">Matches ignore case. Replies go to this conversation while Command is connected, up to once per minute here. Muting notifications does not turn off replies.</p>
       <p id="auto-reply-error" class="error" aria-live="polite"></p>

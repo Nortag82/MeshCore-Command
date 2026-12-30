@@ -9,6 +9,8 @@ import {coordinates} from './repeater-daylight.js';
 import {STALE_AFTER,voltageChange,voltageGapLimit} from './battery-analysis.js';
 export function createMonitoring({state,getConnection,exclusive,hex,Constants,addMessage,persistHistory,renderMessages,toast,readRepeaterClock,onChange=()=>{}}) {
  const $=id=>document.getElementById(id),actions=['ping','trace','telemetry'];let node='',entries=[],busy=false,globalSchedule={enabled:false,interval:30,next:{}};
+ const retryDelay = 180000, maxRetries = 3;
+ let runningTelemetry = null, nextRegularCheck = 0;
  const voltageViewer = createVoltageViewer({
   save: () => save(),
   getLocation(entry) {
@@ -25,7 +27,22 @@ export function createMonitoring({state,getConnection,exclusive,hex,Constants,ad
  const staleAfter = 13 * 60 * 60 * 1000;
  let expandedNode = '', nextStaleAt = Infinity;
  const keyOf=c=>hex(c.publicKey),storage=()=>`meshcore-monitor-v1:${node}`,globalStorage=()=>`meshcore-monitor-global-v1:${node}`;const expandedSchedules=new Set(),expandedClocks=new Set();
- function load(){const current=state.self?.publicKey?hex(state.self.publicKey):'';if(current===node)return;node=current;entries=[];expandedNode='';expandedSchedules.clear();expandedClocks.clear();globalSchedule={enabled:false,interval:30,next:{}};if(!node)return;try{const saved=JSON.parse(localStorage.getItem(globalStorage())||'null');if(saved&&typeof saved==='object'&&[5,15,30,60,180,360].includes(saved.interval)&&saved.next&&typeof saved.next==='object'&&!Array.isArray(saved.next)){globalSchedule={enabled:saved.enabled===true,interval:saved.interval,next:Object.fromEntries(Object.entries(saved.next).filter(([k,v])=>/^[0-9a-f]{64}$/.test(k)&&Number.isFinite(v)))} } }catch{}$('monitor-global-enabled').checked=globalSchedule.enabled;$('monitor-global-interval').value=String(globalSchedule.interval);$('monitor-global-status').textContent=globalSchedule.enabled?`Global telemetry runs every ${globalSchedule.interval} minutes.`:'Global telemetry is off.';try{const data=JSON.parse(localStorage.getItem(storage())||'[]');if(Array.isArray(data))entries=data.filter(e=>e&&/^[0-9a-f]{64}$/.test(e.key)).slice(0,100).map(e=>({key:e.key,interval:[5,15,30,60,180,360].includes(e.interval)?e.interval:30,enabled:Object.fromEntries(actions.map(a=>[a,!!e.enabled?.[a]])),next:Object.fromEntries(actions.map(a=>[a,Number.isFinite(e.next?.[a])?e.next[a]:0])),results:e.results&&typeof e.results==='object'?e.results:{},lastContact:e.lastContact,batterySettings:e.batterySettings,power:loadPower(e),clock:e.clock&&typeof e.clock==='object'?e.clock:null,voltage:pruneVoltageHistory(Array.isArray(e.voltage)?e.voltage:addVoltageReading([],e.results?.telemetry?.data,e.results?.telemetry?.dataTime||e.results?.telemetry?.time||0),Date.now(),true)}))}catch{}}
+ function load(){const current=state.self?.publicKey?hex(state.self.publicKey):'';if(current===node)return;node=current;entries=[];expandedNode='';expandedSchedules.clear();expandedClocks.clear();globalSchedule={enabled:false,interval:30,next:{}};if(!node)return;try{const saved=JSON.parse(localStorage.getItem(globalStorage())||'null');if(saved&&typeof saved==='object'&&[5,15,30,60,180,360].includes(saved.interval)&&saved.next&&typeof saved.next==='object'&&!Array.isArray(saved.next)){globalSchedule={enabled:saved.enabled===true,interval:saved.interval,next:Object.fromEntries(Object.entries(saved.next).filter(([k,v])=>/^[0-9a-f]{64}$/.test(k)&&Number.isFinite(v)))} } }catch{}$('monitor-global-enabled').checked=globalSchedule.enabled;$('monitor-global-interval').value=String(globalSchedule.interval);$('monitor-global-status').textContent=globalSchedule.enabled?`Global telemetry runs every ${globalSchedule.interval} minutes.`:'Global telemetry is off.';try{const data=JSON.parse(localStorage.getItem(storage())||'[]');if(Array.isArray(data))entries=data.filter(e=>e&&/^[0-9a-f]{64}$/.test(e.key)).slice(0,100).map(e=>({key:e.key,interval:[5,15,30,60,180,360].includes(e.interval)?e.interval:30,enabled:Object.fromEntries(actions.map(a=>[a,!!e.enabled?.[a]])),next:Object.fromEntries(actions.map(a=>[a,Number.isFinite(e.next?.[a])?e.next[a]:0])),results:e.results&&typeof e.results==='object'?e.results:{},lastContact:e.lastContact,telemetryRetry:loadTelemetryRetry(e.telemetryRetry),batterySettings:e.batterySettings,power:loadPower(e),clock:e.clock&&typeof e.clock==='object'?e.clock:null,voltage:pruneVoltageHistory(Array.isArray(e.voltage)?e.voltage:addVoltageReading([],e.results?.telemetry?.data,e.results?.telemetry?.dataTime||e.results?.telemetry?.time||0),Date.now(),true)}))}catch{}}
+ function loadTelemetryRetry(retry) {
+  if (Number.isFinite(retry?.due) && Number.isInteger(retry.attempt) &&
+      retry.attempt >= 1 && retry.attempt <= maxRetries && ['manual','node','global'].includes(retry.source)) return retry;
+  return null;
+ }
+ function retryLabel(entry) {
+  const retry = entry.telemetryRetry;
+  if (retry) {
+   if (runningTelemetry === entry) return `Retry ${retry.attempt}/${maxRetries} running…`;
+   const time = new Date(retry.due).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
+   return retry.due > Date.now() ? `Retry ${retry.attempt}/${maxRetries} at ${time}`
+     : `Retry ${retry.attempt}/${maxRetries} waiting to run`;
+  }
+  return entry.results.telemetry?.retriesExhausted ? `Failed after ${maxRetries} retries` : '';
+ }
  function loadPower(entry) {
   const now = Date.now();
   if (Array.isArray(entry.power)) return powerHistory(entry.power, now);
@@ -171,8 +188,10 @@ export function createMonitoring({state,getConnection,exclusive,hex,Constants,ad
    }
    const reading = row.insertCell(), time = telemetry?.data && (telemetry.dataTime || telemetry.time);
    reading.textContent = time ? new Date(time).toLocaleString([], {dateStyle: 'short', timeStyle: 'short'}) : 'No reading';
-   if (telemetry?.text === 'Checking…') reading.append(el('small', 'monitor-subtitle', 'Checking…'));
-   if (telemetry?.text?.startsWith('Unavailable:')) reading.append(el('small', 'monitor-subtitle', 'Last check failed'));
+   const telemetryStatus = retryLabel(entry) || (telemetry?.text === 'Checking…' && runningTelemetry === entry ? 'Checking…'
+     : telemetry?.text?.startsWith('Unavailable:') ? 'Last check failed' : '');
+   if (telemetryStatus) reading.append(el('small', 'monitor-subtitle', telemetryStatus));
+   if (entry.telemetryRetry?.due > now) nextStaleAt = Math.min(nextStaleAt,entry.telemetryRetry.due);
 
    const toggle = el('button', 'secondary-button', 'Details');
    toggle.type = 'button';
@@ -232,9 +251,11 @@ export function createMonitoring({state,getConnection,exclusive,hex,Constants,ad
     if(action==='telemetry'){
      const readingTime=r?.data?(r.dataTime||r.time):null;
      box.append(heading,el('strong','monitor-result-value',readingTime?new Date(readingTime).toLocaleString():'No reading'));
-     if(r?.text==='Checking…')box.append(el('small','monitor-result-time','Checking…'));
+     const status=retryLabel(entry);
+     if(status)box.append(el('small','monitor-result-time',status));
+     if(r?.text==='Checking…' && runningTelemetry===entry && !status)box.append(el('small','monitor-result-time','Checking…'));
      else if(r?.text?.startsWith('Unavailable:')){const detail=el('details','monitor-result-detail'),summary=el('summary','','Last request failed');detail.append(summary,el('span','',r.text));box.append(detail)}
-     else if(r?.text)box.append(el('small','monitor-result-time',r.text));
+     else if(r?.text && r.text!=='Checking…')box.append(el('small','monitor-result-time',r.text));
     }else{
      box.append(heading,el('strong','monitor-result-value',text));
      if(r){const stamp=el('small','monitor-result-time',new Date(r.time).toLocaleString());box.append(stamp);if(text!==r.text){const detail=el('details','monitor-result-detail'),summary=el('summary','','Details');detail.append(summary,el('span','',r.text));box.append(detail)}}
@@ -261,8 +282,145 @@ export function createMonitoring({state,getConnection,exclusive,hex,Constants,ad
  async function runClock(entry,sync){load();const contact=contacts().find(c=>keyOf(c)===entry.key),identity=node,conn=getConnection();if(busy||!state.connected||contact?.type!==2)return;busy=true;entry.clock={...(entry.clock||{}),status:sync?'Sending PC time and checking the repeater…':'Reading repeater time…'};save();render();try{const value=await readRepeaterClock(contact,sync);if(node===identity&&getConnection()===conn&&entries.includes(entry)){entry.clock={value,readAt:Date.now(),status:sync?'Sync accepted; time read back from the repeater.':'Time received from the repeater.'};save()}}catch(error){if(node===identity&&entries.includes(entry)){entry.clock={...(entry.clock||{}),status:`${sync?'Sync not confirmed':'Time unavailable'}: ${error?.message||String(error)}`};save()}}finally{busy=false;render()}}
  async function ping(c,conn){if(c.type===2){const start=performance.now(),r=await exclusive(()=>conn.tracePath(new Uint8Array([c.publicKey[0]]),10000));return `Direct repeater trace replied in ${Math.round(performance.now()-start)} ms · SNR ${r.lastSnr} dB (short hash)`}if(c.type!==1)throw Error('Ping is only available for chat contacts and repeaters.');
   let expected=null,early=[],timer,finished=false,resolveAck;const ackResult=new Promise(resolve=>resolveAck=resolve);const onAck=ack=>{if(expected===null){if(early.length<20)early.push(ack);return}if(ack.ackCode===expected&&!finished){finished=true;resolveAck(ack)}};conn.on(Constants.PushCodes.SendConfirmed,onAck);const start=performance.now();try{const response=await exclusive(()=>sendFloodMessage(conn,c.publicKey,'ping',{canSend:()=>state.connected&&getConnection()===conn,onRouteWarning:message=>toast(message,'warn')}));expected=response?.expectedAckCrc;const outgoing=addMessage({key:'dm:'+keyOf(c),text:'ping',timestamp:Math.floor(Date.now()/1000),direction:'out',status:'queued',unread:false,expectedAckCrc:expected});if(!Number.isInteger(expected))return 'Ping queued; acknowledgement unavailable';for(const ack of early)onAck(ack);if(!finished)timer=setTimeout(()=>{finished=true;resolveAck(null)},Math.min(45000,Math.max(5000,(Number(response.estTimeout)||10000)+3000)));const ack=await ackResult;if(ack&&outgoing){outgoing.status='delivered';persistHistory();renderMessages()}return ack?`Delivered · ${Math.round(performance.now()-start)} ms`:'No delivery acknowledgement';}finally{if(timer)clearTimeout(timer);conn.off(Constants.PushCodes.SendConfirmed,onAck)}}
- async function run(entry,action,fromGlobal=false){load();const c=contacts().find(x=>keyOf(x)===entry.key),identity=node,conn=getConnection();if(busy||!state.connected||!c)return;if(action==='telemetry'&&globalSchedule.enabled){const previousNext=globalSchedule.next[entry.key];globalSchedule.next[entry.key]=Date.now()+globalSchedule.interval*60000;if(!saveGlobal()){if(previousNext===undefined)delete globalSchedule.next[entry.key];else globalSchedule.next[entry.key]=previousNext;if(fromGlobal)return}}busy=true;entry.lastContact=lastContactTime(entry,c,Date.now());const previous=entry.results[action];if(!fromGlobal||!entry.enabled.telemetry||!entry.next.telemetry||entry.next.telemetry<=Date.now()+15000)entry.next[action]=Date.now()+entry.interval*60000;entry.results[action]={text:'Checking…',time:Date.now(),...(previous?.data?{data:previous.data,dataTime:previous.dataTime||previous.time}:{})};save();render();try{let text,data;if(action==='ping')text=await ping(c,conn);else if(action==='trace'){const path=tracePathFor(c),r=await exclusive(()=>conn.tracePath(path,10000)),hashes=Array.from(r.pathHashes||[]).map(v=>v.toString(16).padStart(2,'0'));text=`Trace replied · ${hashes.length} reported hop(s) · last SNR ${r.lastSnr} dB; hashes ${hashes.join(' → ')||'not reported'}`}else{if(state.contacts.filter(x=>hex(x.publicKey,6)===hex(c.publicKey,6)).length!==1)throw Error('Node key prefix is ambiguous.');const password=c.type===2?await getPassword(keyOf(c)):'';if(node!==identity||getConnection()!==conn||!state.connected)throw Error('Radio connection changed.');let route=null;const canSend=()=>node===identity&&getConnection()===conn&&state.connected&&entries.includes(entry)&&contacts().some(x=>keyOf(x)===entry.key);const r=await exclusive(async()=>{try{return await requestFloodTelemetry(conn,c.publicKey,Constants,{password,canSend,onRoute:value=>{route=value}})}catch(e){throw Error(`Telemetry request failed or timed out (${e?.message||String(e)}). Check the repeater and telemetry permissions.`)}},false,120000);data=decodeTelemetry(r.lppSensorData);const count=data.values.length?`${data.values.length} measurement(s)`:'No supported measurements';text=`${count} · ${route===1?'flood':route===0?'direct route (flood not used)':'route not reported'}`;}if(node===identity&&entries.includes(entry)){const now=Date.now();entry.results[action]={text,time:now,...(data?{data,dataTime:now}:{})};if(action==='telemetry'&&c.type===2){entry.voltage=addVoltageReading(entry.voltage,data,now,true);entry.power=appendPowerReading(entry.power,data,now)}save()}}catch(e){if(node===identity&&entries.includes(entry)){entry.results[action]={text:`Unavailable: ${e?.message||String(e||'no response')}`,time:Date.now(),...(previous?.data?{data:previous.data,dataTime:previous.dataTime||previous.time}:{})};save()}}finally{busy=false;render()}}
- setInterval(()=>{load();if(Date.now()>=nextStaleAt)render();if(!state.connected||!node||busy)return;for(const e of entries){if(!contacts().some(c=>keyOf(c)===e.key))continue;const now=Date.now(),due=actions.find(a=>e.enabled[a]&&e.next[a]&&e.next[a]<=now);if(due){void run(e,due);break}if(globalSchedule.enabled){if(!Number.isFinite(globalSchedule.next[e.key])){globalSchedule.next[e.key]=now+globalSchedule.interval*60000;if(!saveGlobal())delete globalSchedule.next[e.key]}else if(globalSchedule.next[e.key]<=now){void run(e,'telemetry',true);break}}}},15000);
+ function retryEnabled(entry, source) {
+  return source === 'manual' || (source === 'global' ? globalSchedule.enabled : entry.enabled.telemetry);
+ }
+
+ function setGlobalNext(entry, time) {
+  const old = globalSchedule.next[entry.key];
+  globalSchedule.next[entry.key] = time;
+  if (saveGlobal()) return true;
+  if (old === undefined) delete globalSchedule.next[entry.key];
+  else globalSchedule.next[entry.key] = old;
+  return false;
+ }
+
+ function finishTelemetryRetry(entry, now) {
+  delete entry.telemetryRetry;
+  // Skip regular polls that fell inside the retry series.
+  if (entry.enabled.telemetry && entry.next.telemetry <= now) entry.next.telemetry = now + entry.interval * 60000;
+  if (globalSchedule.enabled && globalSchedule.next[entry.key] <= now)
+   setGlobalNext(entry,now + globalSchedule.interval * 60000);
+ }
+
+ async function readTelemetry(contact, conn, canSend) {
+  if (state.contacts.filter(node => hex(node.publicKey,6) === hex(contact.publicKey,6)).length !== 1)
+   throw Error('Node key prefix is ambiguous.');
+  const password = contact.type === 2 ? await getPassword(keyOf(contact)) : '';
+  if (!canSend()) throw Error('Radio connection or monitoring settings changed.');
+  let route = null;
+  const result = await exclusive(async () => {
+   try {
+    return await requestFloodTelemetry(conn,contact.publicKey,Constants,{password,canSend,onRoute:value=>{route=value}});
+   } catch (error) {
+    throw Error(`Telemetry request failed or timed out (${error?.message || String(error)}). Check the repeater and telemetry permissions.`);
+   }
+  },false,120000);
+  const data = decodeTelemetry(result.lppSensorData);
+  const count = data.values.length ? `${data.values.length} measurement(s)` : 'No supported measurements';
+  const path = route === 1 ? 'flood' : route === 0 ? 'direct route (flood not used)' : 'route not reported';
+  return {data,text:`${count} · ${path}`};
+ }
+
+ async function run(entry, action, source = 'manual', retry = null) {
+  load();
+  const contact = contacts().find(item => keyOf(item) === entry.key), identity = node, conn = getConnection();
+  if (busy || !state.connected || !contact || !entries.includes(entry)) return;
+  if (retry && (entry.telemetryRetry !== retry || !retryEnabled(entry,source))) return;
+  const telemetry = action === 'telemetry', now = Date.now(), previous = entry.results[action];
+  const latestData = previous?.data ? {data:previous.data,dataTime:previous.dataTime || previous.time} : {};
+  if (!retry) {
+   if (telemetry && globalSchedule.enabled &&
+       !setGlobalNext(entry,now + globalSchedule.interval * 60000) && source === 'global') return;
+   if (source !== 'global' || !entry.enabled.telemetry || !entry.next.telemetry || entry.next.telemetry <= now + 15000)
+    entry.next[action] = now + entry.interval * 60000;
+   if (telemetry) delete entry.telemetryRetry;
+  }
+  busy = true;
+  if (telemetry) runningTelemetry = entry;
+  entry.lastContact = lastContactTime(entry,contact,now);
+  entry.results[action] = {text:'Checking…',time:now,...latestData};
+  save();
+  render();
+  const attached = () => node === identity && hex(state.self?.publicKey) === identity && entries.includes(entry);
+  const canSend = () => attached() && getConnection() === conn && state.connected &&
+   (!retry || retryEnabled(entry,source)) && contacts().some(item => keyOf(item) === entry.key);
+  try {
+   let text, data;
+   if (telemetry) ({text,data} = await readTelemetry(contact,conn,canSend));
+   else if (action === 'ping') text = await ping(contact,conn);
+   else {
+    const path = tracePathFor(contact), result = await exclusive(() => conn.tracePath(path,10000));
+    const hashes = Array.from(result.pathHashes || [],value => value.toString(16).padStart(2,'0'));
+    text = `Trace replied · ${hashes.length} reported hop(s) · last SNR ${result.lastSnr} dB; hashes ${hashes.join(' → ') || 'not reported'}`;
+   }
+   if (!attached()) return;
+   const time = Date.now();
+   if (telemetry && getConnection() !== conn) throw Error('Radio connection changed.');
+   entry.results[action] = {text,time,...(data ? {data,dataTime:time} : {})};
+   if (retry) finishTelemetryRetry(entry,time);
+   if (telemetry && contact.type === 2) {
+    entry.voltage = addVoltageReading(entry.voltage,data,time,true);
+    entry.power = appendPowerReading(entry.power,data,time);
+   }
+   save();
+  } catch (error) {
+   if (!attached()) return;
+   const time = Date.now(), retriesExhausted = retry?.attempt === maxRetries;
+   entry.results[action] = {text:`Unavailable: ${error?.message || String(error || 'no response')}`,time,...latestData};
+   if (telemetry && retryEnabled(entry,source)) {
+    if (retriesExhausted) {
+     entry.results[action].retriesExhausted = true;
+     finishTelemetryRetry(entry,time);
+    } else entry.telemetryRetry = {source,attempt:(retry?.attempt || 0) + 1,due:time + retryDelay};
+   } else if (retry) finishTelemetryRetry(entry,time);
+   save();
+  } finally {
+   runningTelemetry = null;
+   busy = false;
+   render();
+  }
+ }
+
+ function scheduleChecks() {
+  load();
+  const now = Date.now();
+  if (now >= nextStaleAt) render();
+  if (!state.connected || !node || busy) return;
+  const regular = now >= nextRegularCheck;
+  const dueRetries = [];
+  for (const entry of entries) {
+   const retry = entry.telemetryRetry;
+   if (!retry) continue;
+   if (!retryEnabled(entry,retry.source)) {
+    delete entry.telemetryRetry;
+    save();
+    render();
+   } else if (retry.due <= now) dueRetries.push(entry);
+  }
+  if (!regular && !dueRetries.length) return;
+  const known = new Set(contacts().map(keyOf));
+  const nextRetry = dueRetries.filter(entry => known.has(entry.key))
+   .sort((a,b) => a.telemetryRetry.due - b.telemetryRetry.due)[0];
+  if (nextRetry) {
+   const retry = nextRetry.telemetryRetry;
+   void run(nextRetry,'telemetry',retry.source,retry);
+   return;
+  }
+  if (!regular) return;
+  nextRegularCheck = now + 15000;
+  for (const entry of entries) {
+   if (!known.has(entry.key)) continue;
+   const due = actions.find(action => entry.enabled[action] && entry.next[action] && entry.next[action] <= now &&
+    (action !== 'telemetry' || !entry.telemetryRetry));
+   if (due) { void run(entry,due,'node'); return; }
+   if (!globalSchedule.enabled || entry.telemetryRetry) continue;
+   const next = globalSchedule.next[entry.key];
+   if (!Number.isFinite(next)) setGlobalNext(entry,now + globalSchedule.interval * 60000);
+   else if (next <= now) { void run(entry,'telemetry','global'); return; }
+  }
+ }
+ setInterval(scheduleChecks,1000);
  function summary(){load();return entries.map(e=>({key:e.key,contact:contacts().find(c=>keyOf(c)===e.key),enabled:{...e.enabled},results:e.results}));}
  return {render,summary};
 }
