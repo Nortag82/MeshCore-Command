@@ -7,7 +7,9 @@ import {createElevationFinder} from './elevation-finder.js';
 import L from 'leaflet';
 import {sampleTerrain} from './elevation.js';
 import {createTerrainPlan} from './terrain-plan.js';
-import {distance,samplePath,clearance,gridVisibility} from './terrain.js';
+import {distance,samplePath,clearance} from './terrain.js';
+import {COVERAGE_GRID_SIZE,terrainCoverageRaster} from './terrain-coverage.js';
+import {advertisedPosition} from './contact-hop-model.js';
 import {decodeTelemetry,renderTelemetry,renderStatus} from './telemetry.js';
 
 export function createRepeaterTools({state,getConnection,exclusive,toast,hex,refreshContacts,Constants,favorites,showView,getSecureComs}) {
@@ -272,37 +274,38 @@ export function createRepeaterTools({state,getConnection,exclusive,toast,hex,ref
  $('terrain-coverage').onclick=()=>run('terrain-coverage',async revision=>{
   const hb=number('terrain-b-height',0,500),mhz=number('terrain-frequency',150,2500),radius=number('terrain-radius',1,100)*1000;
   const sources=plan.sources();
-  const group=L.layerGroup().addTo(map),layerList=$('terrain-coverage-layers'),extent=L.latLngBounds([]),totals={blocked:0,fresnel:0,clear:0},size=241,half=(size-1)/2,step=radius/half;
+  const group=L.layerGroup().addTo(map),layerList=$('terrain-coverage-layers'),extent=L.latLngBounds([]),totals={blocked:0,fresnel:0,clear:0},size=COVERAGE_GRID_SIZE,step=radius/((size-1)/2);
   coverage=group;let coarsestTerrain=0;const multi=sources.length>1, masks=[];let blockedOverlay=null;for(const icon of $('terrain-legend').querySelectorAll('.terrain-blocked'))icon.parentElement.hidden=false;for(const icon of $('terrain-legend').querySelectorAll('.terrain-unknown'))icon.parentElement.hidden=multi;
   function updateBlocked(){if(!multi)return;if(blockedOverlay){group.removeLayer(blockedOverlay);blockedOverlay=null}const active=masks.filter(m=>m.check.checked);if(!active.length)return;const all=L.latLngBounds([]);active.forEach(m=>all.extend(m.bounds));const sw=L.CRS.EPSG3857.project(all.getSouthWest()),ne=L.CRS.EPSG3857.project(all.getNorthEast()),width=ne.x-sw.x,height=ne.y-sw.y;if(!(width>0&&height>0))return;const c=document.createElement('canvas'),factor=1200/Math.max(width,height);c.width=Math.max(1,Math.ceil(width*factor));c.height=Math.max(1,Math.ceil(height*factor));const g=c.getContext('2d');g.imageSmoothingEnabled=false;const draw=(m,img)=>{const lo=L.CRS.EPSG3857.project(m.bounds.getSouthWest()),hi=L.CRS.EPSG3857.project(m.bounds.getNorthEast());g.drawImage(img,(lo.x-sw.x)*factor,(ne.y-hi.y)*factor,(hi.x-lo.x)*factor,(hi.y-lo.y)*factor)};active.forEach(m=>draw(m,m.blocked));g.globalCompositeOperation='destination-out';active.forEach(m=>draw(m,m.other));g.globalCompositeOperation='source-in';g.fillStyle='rgba(246,65,64,0.37)';g.fillRect(0,0,c.width,c.height);blockedOverlay=L.imageOverlay(c.toDataURL('image/png'),all,{interactive:false,opacity:coverageOpacity/100}).addTo(group);blockedOverlay.bringToBack()}
   for(let sourceIndex=0;sourceIndex<sources.length;sourceIndex++){
-   const source=sources[sourceIndex],a=source.position,centre=L.CRS.EPSG3857.project(L.latLng(a)),scale=Math.cos(a[0]*Math.PI/180);
-   if(scale<=0.08)throw Error('Terrain grid is unavailable at this latitude.');
-   const projectedStep=step/scale,points=[];
-   for(let y=0;y<size;y++)for(let x=0;x<size;x++){
-    const p=L.CRS.EPSG3857.unproject(L.point(centre.x+(x-half)*projectedStep,centre.y+(half-y)*projectedStep));
-    points.push([p.lat,((p.lng+180)%360+360)%360-180]);
-   }
+   const source=sources[sourceIndex], options={radius,receiverHeight:hb,frequency:mhz};
+   const owner=hex(state.self?.publicKey), current=()=>revision===terrainRevision&&owner===hex(state.self?.publicKey);
    progress(`Loading terrain for ${source.name} (${sourceIndex+1}/${sources.length})…`);
-   const heights=await elevations(points,revision),canvas=document.createElement('canvas');coarsestTerrain=Math.max(coarsestTerrain,lastTerrainResolution);canvas.width=size;canvas.height=size;
-   const ctx=canvas.getContext('2d'),pixels=ctx.createImageData(size,size),blockedMask=multi?document.createElement('canvas'):null,otherMask=multi?document.createElement('canvas'):null;if(multi){blockedMask.width=otherMask.width=size;blockedMask.height=otherMask.height=size}const blockedPixels=multi?blockedMask.getContext('2d').createImageData(size,size):null,otherPixels=multi?otherMask.getContext('2d').createImageData(size,size):null,colors={clear:[47,212,119,92],fresnel:[255,174,45,115],blocked:[246,65,64,multi?0:95],unknown:[160,172,182,multi?0:100]};
-   for(let y=0;y<size;y++){
-    if(revision!==terrainRevision)throw Error('Inputs changed. Calculate again.');
-    for(let x=0;x<size;x++){
-     const i=y*size+x,dist=distance(a,points[i]);if(dist>radius)continue;
-     const kind=gridVisibility(heights,size,x,y,dist,source.height,hb,mhz),color=colors[kind],p=i*4;
-     pixels.data[p]=color[0];pixels.data[p+1]=color[1];pixels.data[p+2]=color[2];pixels.data[p+3]=color[3];if(multi)(kind==='blocked'?blockedPixels:otherPixels).data[p+3]=255;if(kind==='blocked'||kind==='fresnel'||kind==='clear')totals[kind]++;
-    }
-    if(y%8===0){progress(`Calculating ${source.name} (${sourceIndex+1}/${sources.length}): ${y+1}/${size} rows…`);await new Promise(resolve=>setTimeout(resolve,0));}
-   }
-   if(revision!==terrainRevision)throw Error('Inputs changed. Calculate again.');ctx.putImageData(pixels,0,0);
-   const bounds=L.latLngBounds(L.CRS.EPSG3857.unproject(L.point(centre.x-(half+.5)*projectedStep,centre.y-(half+.5)*projectedStep)),L.CRS.EPSG3857.unproject(L.point(centre.x+(half+.5)*projectedStep,centre.y+(half+.5)*projectedStep)));
-   const overlay=L.imageOverlay(canvas.toDataURL('image/png'),bounds,{interactive:false,opacity:coverageOpacity/100}).addTo(group);extent.extend(bounds);if(multi){blockedMask.getContext('2d').putImageData(blockedPixels,0,0);otherMask.getContext('2d').putImageData(otherPixels,0,0)}
+   const raster=await terrainCoverageRaster(source,{
+    ...options,separateBlocked:multi,sample:points=>elevations(points,revision),isCurrent:current,
+    onProgress:(done,total)=>progress(`Calculating ${source.name} (${sourceIndex+1}/${sources.length}): ${done}/${total} rows…`)
+   });
+   coarsestTerrain=Math.max(coarsestTerrain,lastTerrainResolution);
+   for(const kind of Object.keys(totals))totals[kind]+=raster.totals[kind];
+   const bounds=L.latLngBounds(raster.bounds), blockedMask=raster.blocked, otherMask=raster.other;
+   const overlay=L.imageOverlay(raster.url,bounds,{interactive:false,opacity:coverageOpacity/100}).addTo(group);extent.extend(bounds);
    const label=document.createElement('label'),check=document.createElement('input');check.type='checkbox';check.checked=true;check.onchange=()=>{if(check.checked){overlay.setOpacity(coverageOpacity/100);group.addLayer(overlay)}else group.removeLayer(overlay);updateBlocked()};if(multi){masks.push({bounds,blocked:blockedMask,other:otherMask,check});updateBlocked()}label.append(check,document.createTextNode(source.name));layerList.append(label);$('terrain-legend').hidden=false;layerList.hidden=false;progress(`Completed ${sourceIndex+1}/${sources.length} coverage layers.`);if(sourceIndex===0||(sourceIndex+1)%5===0)fitPlanningBounds(extent);
   }
   fitPlanningBounds(extent);
   $('terrain-legend').hidden=false;layerList.hidden=false;
   $('terrain-result').textContent=`${sources.length} coverage ${sources.length===1?'layer':'layers'} · ${size} × ${size} grid each · about ${Math.round(step)} m per cell; terrain tiles approximately ${Math.round(coarsestTerrain)} m resolution or better. ${totals.blocked} blocked and ${totals.fresnel} Fresnel-obstructed cells. Overlays may overlap; use the switches to inspect individual layers. Red indicates terrain blocked from all enabled repeaters; unassessed areas remain transparent.${multi && totals.clear===0 && totals.fresnel===0 ? ' No visible coverage cells were found; check antenna heights and radius, or inspect one source at a time.' : ''} Terrain visibility, not signal strength.`;
  });
- return {render,visible,repeaterVisible,handleMessage,monitoringClock,ingestTerrainPlan:(peer,text)=>transfer.ingest(peer,text)};
+ function hopCoverageSource(node,local){
+  const id=(local?'radio:':'contact:')+hex(node.publicKey);
+  const site=local?null:plan.exportNodes().find(site=>site.id===id);
+  const position=site&&Math.abs(site.lat)<=85.05112878?[site.lat,site.lon]:advertisedPosition(node);
+  return position?{id,position,height:site?.height??1}:null;
+ }
+ function hopCoverageOptions(){
+  const read=(id,min,max,fallback)=>{const value=$(id).valueAsNumber;return value>=min&&value<=max?value:fallback};
+  return {radius:read('terrain-radius',1,100,15)*1000,receiverHeight:read('terrain-b-height',0,500,1),
+   frequency:read('terrain-frequency',150,2500,869.618)};
+ }
+ return {render,visible,repeaterVisible,handleMessage,monitoringClock,hopCoverageSource,hopCoverageOptions,
+  ingestTerrainPlan:(peer,text)=>transfer.ingest(peer,text)};
 }

@@ -19,6 +19,7 @@ import {createSituationMap} from "./situation-map.js";
 import {createSecureComs} from './secure-coms.js';
 import {createMonitoring} from './monitoring.js';
 import { createContactMap } from "./contact-map.js";
+import { createContactHopMap } from "./contact-hop-map.js";
 import { createChannelPathCapture, describeRepeaterHop, parseObservedPacket, storedChannelPath } from "./packet-path.js";
 import { createFavorites } from "./favorites.js";
 import { createContactsTools, matchesConversation } from "./contacts.js";
@@ -356,6 +357,7 @@ let messageMenuTarget = null;
 const favorites = createFavorites(window.localStorage);
 const repeaterTools = createRepeaterTools({state, getConnection: () => connection, exclusive, toast, hex, refreshContacts, Constants, favorites, showView, getSecureComs:()=>secureComs});
 const contactMap = createContactMap({state, hex, saveOwnLocation});
+const contactHopMap = createContactHopMap({state, hex, terrain: repeaterTools});
 const keywordWatch = createKeywordWatch({toast, messageSource});
 let situationMap, secureGroups;
 const secureComs = createSecureComs({state,getConnection:()=>connection,exclusive,hex,toast,onObject:(peer,value)=>value.startsWith('IM1:')||value.startsWith('IA1:')?undefined:value.startsWith('TP:')||value.startsWith('TK:')?repeaterTools.ingestTerrainPlan(peer,value):situationMap.ingest(peer,value),getGroupUnread:()=>secureGroups?.unread()||0,isGroupSelected:()=>secureGroups?.active()||false,isContactMuted:peer=>channelIsMuted(`dm:${peer}`)});
@@ -468,6 +470,7 @@ function readHistory(key) {
         snr: Number.isFinite(item.snr) ? item.snr : undefined,
         pathLen: Number.isInteger(item.pathLen) && item.pathLen >= 0 && item.pathLen <= 255 ? item.pathLen : undefined,
         repeaterPath: item.key.startsWith("ch:") && item.direction === "in" ? storedChannelPath(item.repeaterPath, item.pathLen) : undefined,
+        heardChannel: typeof item.heardChannel === "string" ? item.heardChannel.slice(0, 40) : undefined,
         floodRegion: typeof item.floodRegion === "string" ? item.floodRegion.slice(0, 40) : undefined,
         routeType: ["direct", "flood"].includes(item.routeType) ? item.routeType : undefined,
         authorPrefix: typeof item.authorPrefix === "string" && /^[0-9a-f]{8}$/.test(item.authorPrefix) ? item.authorPrefix : undefined,
@@ -637,6 +640,7 @@ function setLink(status) {
   secureComs.refresh();
   if (state.view === 'situation') situationMap?.refreshDelivery();
   contactMap.schedule();
+  contactHopMap.schedule();
 }
 
 function conversationLabel(key, fallback) {
@@ -755,8 +759,12 @@ function ingestWaiting(item) {
     txActivity.received();
     if (commandDiscovery.ingest(message)) return;
     const key = `ch:${message.channelIdx}`;
-    const added = addMessage({ id: messageId("channel", key, message.senderTimestamp, message.text), key, text: message.text, timestamp: message.senderTimestamp, direction: "in", status: "received", unread: true, snr: message.snr, pathLen: message.pathLen });
-    if (added) captureChannelPath(added, message);
+    const channel = state.channels.find(channel => channel.channelIdx === message.channelIdx);
+    const added = addMessage({ id: messageId("channel", key, message.senderTimestamp, message.text), key, text: message.text, timestamp: message.senderTimestamp, direction: "in", status: "received", unread: true, snr: message.snr, pathLen: message.pathLen, heardChannel: channel?.name });
+    if (added) {
+      contactHopMap.schedule();
+      captureChannelPath(added, message, channel);
+    }
   }
 }
 
@@ -765,14 +773,14 @@ async function saveOwnLocation(latitude,longitude){
  fillMeshSettings();renderHome();renderRadio();renderMore();
 }
 
-function captureChannelPath(item, message) {
-  const channel = state.channels.find(channel => channel.channelIdx === message.channelIdx);
+function captureChannelPath(item, message, channel) {
   const owner = historyKey();
   if (!channel || !owner) return;
   void channelPathCapture.match(message, channel.secret).then(path => {
     if (!path || historyKey() !== owner || !state.messages.includes(item)) return;
     item.repeaterPath = path;
     persistHistory();
+    contactHopMap.schedule();
     if (openChannelPathMessage === item && $("channel-path-dialog").open) renderChannelPath(item);
   }).catch(() => { /* The message remains available with its radio-reported hop count. */ });
 }
@@ -1643,15 +1651,17 @@ function renderAll() {
     text("battery-chip", "—");
   }
   renderHome(); renderMessages(); renderRadio(); renderNetwork(); renderUltimate(); renderMore(); repeaterTools.render(); contactsTools.render(); monitoring.render(); secureGroups.refresh(); secureComs.refresh(); contactMap.schedule();
+  contactHopMap.schedule();
 }
 
 function showView(view) {
   state.view = view;
   document.querySelectorAll(".screen").forEach((screen) => screen.classList.toggle("active", screen.dataset.screen === view));
-  document.querySelectorAll(".nav button").forEach((button) => button.classList.toggle("active", button.dataset.view === view));
+  const navView = view === "contacthopmap" ? "contacts" : view;
+  document.querySelectorAll(".nav button").forEach((button) => button.classList.toggle("active", button.dataset.view === navView));
   const labels = {
     situation: ["Secure Situation Map", "SHARED MAP"], home: ["Overview", "NEONPOCKETMC"], contacts: ["Contacts", "MESHCORE"], monitoring: ["Monitoring", "NODE HEALTH"], secure: ["Secure Coms Messages", "PRIVATE APP-TO-APP"], "secure-manage": ["Manage Secure Coms", "PRIVATE APP-TO-APP"], messages: ["Messages", "CHANNELS & DIRECT"],
-    contactmap: ["Contact map", "CONTACTS & PACKETS"], watch: ["Word alerts", "MESSAGE MONITOR"], repeaters: ["Repeaters", "MESHCORE"], terrain: ["Terrain tools", "LINK PLANNING"], radio: ["Radio", "LIVE RF"], ultimate: ["Settings", "MESHCORE RADIO"],
+    contactmap: ["Contact map", "CONTACTS & PACKETS"], contacthopmap: ["Contact Hop Map", "MESHCORE"], watch: ["Word alerts", "MESSAGE MONITOR"], repeaters: ["Repeaters", "MESHCORE"], terrain: ["Terrain tools", "LINK PLANNING"], radio: ["Radio", "LIVE RF"], ultimate: ["Settings", "MESHCORE RADIO"],
   };
   text("screen-title", labels[view]?.[0] || "Ultimate");
   text("screen-kicker", labels[view]?.[1] || "NEONPOCKETMC");
@@ -1661,6 +1671,8 @@ function showView(view) {
   if (view === "secure" || view === "secure-manage") { secureGroups.refresh(); secureComs.refresh(); }
   if (view === "situation") { situationUnread.clear(); situationMap.visible(); }
   if (view === "contactmap") contactMap.visible();
+  if (view === "contacthopmap") contactHopMap.visible();
+  else contactHopMap.cancel();
   if (view === "messages") { if (state.selected) selectTarget(state.selected); else renderMessages(); }
   if (view === "repeaters") repeaterTools.repeaterVisible();
   if (view === "terrain") repeaterTools.visible();

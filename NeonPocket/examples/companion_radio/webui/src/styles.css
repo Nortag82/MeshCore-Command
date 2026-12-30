@@ -624,3 +624,31 @@ body{font-size:13px}
 .message-table details summary { cursor: pointer; }
 .secure-conversation #secure-messages, .secure-conversation #secure-group-messages { display: block; overflow: auto; }
 .secure-conversation .message-table { min-width: 430px; }
+.contact-subnav{display:flex;align-items:center;gap:8px;margin-bottom:12px}
+.contact-subnav [aria-current=page]{padding:9px 12px;color:#58efa5;font-weight:700;border-bottom:2px solid #40d995}
+.hop-map-layout{display:grid;grid-template-columns:minmax(200px,268px) minmax(0,1fr);gap:12px}
+.hop-map-contacts,.hop-map-card{min-width:0;padding:14px}
+.hop-map-contacts{display:flex;flex-direction:column;gap:8px}
+.hop-map-contacts .contact-search{margin:0;width:100%}
+.hop-contact-list{display:grid;align-content:start;gap:4px;max-height:min(65vh,680px);overflow:auto}
+.hop-contact-list button{display:grid;gap:3px;text-align:left;color:inherit;background:#121b24;border:1px solid transparent;border-radius:8px;padding:9px 10px;cursor:pointer}
+.hop-contact-list button:hover,.hop-contact-list button[aria-pressed=true]{background:#163029;border-color:#398365}
+.hop-contact-list strong{overflow-wrap:anywhere}
+.hop-contact-list small{color:#9cb5c9}
+.hop-map-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
+.hop-map-head h3,.hop-map-head p{margin:0}
+.hop-map-head p{overflow-wrap:anywhere}
+#hop-map{height:clamp(320px,57vh,690px);border:1px solid #274153;border-radius:8px;background:#192c38}
+.hop-map-legend{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:10px;font-size:.85rem;color:#b4c9da}
+.hop-map-legend span:not([hidden]){display:inline-flex;align-items:center;gap:5px}
+.hop-map-legend i{width:10px;height:10px;display:inline-block;border-radius:2px;background:var(--hop-color)}
+.hop-map-legend .hop-map-location{--hop-color:#39cb8a;border-radius:50%}
+.hop-map-legend .hop-map-repeater{--hop-color:#61b8ff;border-radius:50%}
+.hop-map-legend .hop-map-line{width:16px;height:0;border-top:2px dashed #61b8ff}
+.hop-map-clear{--hop-color:#2fd477}
+.hop-map-fresnel{--hop-color:#ffae2d}
+#hop-map-status{margin:8px 0 2px}
+#hop-map-fit:disabled,#hop-map-calculate:disabled{cursor:not-allowed}
+#hop-map-calculate[aria-busy=true]{cursor:progress}
+.hop-map-note{margin:0}
+@media(max-width:820px){.hop-map-layout{grid-template-columns:minmax(0,1fr)}.hop-contact-list{max-height:170px}}
