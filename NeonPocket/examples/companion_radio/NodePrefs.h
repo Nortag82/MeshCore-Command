@@ -39,6 +39,11 @@ public:
   uint8_t autoadd_max_hops = 0;  // 0 = no limit, 1 = direct (0 hops), N = up to N-1 hops (max 64)
   char default_scope_name[31];
   uint8_t default_scope_key[16];
+#ifdef MCC_DETECTOR
+  uint8_t detector_flags = 0;
+  uint32_t detector_interval = 60;
+  uint8_t detector_recipient[32] = {};
+#endif
 
 private:
   class RadioPrefs : public ConfigSerializer {  // COPIED from CommonCLI (for now)
@@ -109,6 +114,11 @@ private:
       def("tel_base", _parent->telemetry_mode_base);
       def("tel_loc", _parent->telemetry_mode_loc);
       def("tel_env", _parent->telemetry_mode_env);
+#ifdef MCC_DETECTOR
+      def("det_flags", _parent->detector_flags);
+      def("det_gap", _parent->detector_interval);
+      def("det_dest", (void*)_parent->detector_recipient, sizeof(_parent->detector_recipient));
+#endif
     }
   public:
     CompanionPrefs(NodePrefs* parent) : _parent(parent) { }

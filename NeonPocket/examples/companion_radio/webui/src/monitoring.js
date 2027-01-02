@@ -6,7 +6,7 @@ import {pruneVoltageHistory,addVoltageReading,deviceVoltage,voltageGraphGeometry
 import {createVoltageViewer} from './monitor-voltage-viewer.js';
 import {appendPowerReading,powerHistory} from './battery-power.js';
 import {coordinates} from './repeater-daylight.js';
-import {STALE_AFTER,voltageChange,voltageGapLimit} from './battery-analysis.js';
+import {STALE_AFTER,batteryVoltageWarning,voltageChange,voltageGapLimit} from './battery-analysis.js';
 export function createMonitoring({state,getConnection,exclusive,hex,Constants,addMessage,persistHistory,renderMessages,toast,readRepeaterClock,onChange=()=>{}}) {
  const $=id=>document.getElementById(id),actions=['ping','trace','telemetry'];let node='',entries=[],busy=false,globalSchedule={enabled:false,interval:30,next:{}};
  const retryDelay = 180000, maxRetries = 3;
@@ -125,11 +125,10 @@ export function createMonitoring({state,getConnection,exclusive,hex,Constants,ad
   }
   const table = el('table', 'monitor-table'), head = table.createTHead().insertRow(), body = table.createTBody();
   table.setAttribute('aria-label', 'Monitored nodes');
-  const columns = ['Node', 'Voltage', '7-day trend', 'Temperature', 'Last contact', 'Last telemetry', 'Actions'];
+  const columns = ['Node', 'Voltage', '7-day trend', 'Temperature', 'Last telemetry', 'Actions'];
   for (const label of columns) {
    const heading = el('th', '', label);
    heading.scope = 'col';
-   if (label === 'Last contact') heading.setAttribute('aria-sort', 'descending');
    head.append(heading);
   }
 
@@ -150,6 +149,7 @@ export function createMonitoring({state,getConnection,exclusive,hex,Constants,ad
     : 'Not in radio contacts · checks paused'));
    row.append(identity);
    const telemetry = entry.results.telemetry, voltage = deviceVoltage(telemetry?.data);
+   const time = telemetry?.data && (telemetry.dataTime || telemetry.time);
    const voltageCell = row.insertCell();
    voltageCell.textContent = voltage === null ? '—' : `${voltage.toFixed(2)} V`;
    const percent = estimateSingleCell(voltage);
@@ -173,20 +173,29 @@ export function createMonitoring({state,getConnection,exclusive,hex,Constants,ad
      nextStaleAt = Math.min(nextStaleAt, latestVoltage[0] + STALE_AFTER);
     }
    }
+   const warning = batteryVoltageWarning(voltage, time, now);
+   if (warning) {
+    const label = warning.stale ? (warning.critical ? 'Last reading critical' : 'Last reading low')
+      : (warning.critical ? 'Shutdown risk' : 'Low voltage');
+    const badge = el('small', `monitor-battery-warning ${warning.stale ? 'stale' : warning.critical ? 'critical' : 'low'}`, label);
+    badge.title = warning.stale ? 'The voltage reading is at least 24 hours old.'
+      : warning.critical ? 'Reported voltage is at or below 3.30 V. Actual cutoff depends on the board, firmware and battery.'
+        : 'Reported voltage is at or below 3.50 V, the monitoring threshold for a single Li-ion cell.';
+    voltageCell.append(badge);
+    if (!warning.stale) nextStaleAt = Math.min(nextStaleAt, time + STALE_AFTER);
+   }
    const trend = row.insertCell();
    if (contact?.type === 2 || entry.voltage?.length) trend.append(voltageChart(entry, name));
    else trend.textContent = '—';
    const temperature = telemetry?.data?.values?.find(v => v.channel === 1 && v.type === 103);
    row.insertCell().textContent = temperature?.value || '—';
-   const last = row.insertCell();
-   last.textContent = lastContact ? new Date(lastContact).toLocaleString([], {dateStyle: 'short', timeStyle: 'short'}) : 'Unknown';
    if (lastContact && now - lastContact > staleAfter) {
     row.classList.add('monitor-stale');
-    last.append(el('small', 'monitor-stale-label', 'Over 13 hours'));
+    identity.append(el('small', 'monitor-stale-label', 'No contact in over 13 hours'));
    } else if (lastContact) {
     nextStaleAt = Math.min(nextStaleAt, lastContact + staleAfter + 1);
    }
-   const reading = row.insertCell(), time = telemetry?.data && (telemetry.dataTime || telemetry.time);
+   const reading = row.insertCell();
    reading.textContent = time ? new Date(time).toLocaleString([], {dateStyle: 'short', timeStyle: 'short'}) : 'No reading';
    const telemetryStatus = retryLabel(entry) || (telemetry?.text === 'Checking…' && runningTelemetry === entry ? 'Checking…'
      : telemetry?.text?.startsWith('Unavailable:') ? 'Last check failed' : '');

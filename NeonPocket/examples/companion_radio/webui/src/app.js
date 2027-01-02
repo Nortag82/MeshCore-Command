@@ -6,6 +6,7 @@ import {setRadioLocation} from './radio-location.js';
 import {rebootLocalRadio} from './radio-reboot.js';
 import {channelMessageParts,channelSender,parseContactCard,importContactCard} from './channel-contact.js';
 import {createAutoReplyRules,DEFAULT_REPLY_TEMPLATE,renderAutoReply} from './conversation-auto-reply.js';
+import {createDetectorSettings} from './detector-settings.js';
 import {createMessageTable,createMessageRow} from './message-table.js';
 import {channelTypeLabels, describeChannel, publicChannelSecret, hashtagChannelSecret, parseChannelSecret,
   parseChannelInvite, channelShareDetails} from './channel-details.js';
@@ -369,6 +370,7 @@ $("secure-verified").addEventListener("change",()=>secureGroups.refresh());
 const commandDiscovery = createCommandDiscovery({state,getConnection:()=>connection,exclusive,hex,refreshContacts,secureComs});
 const roomTools = createRoomTools();
 const autoReplyRules = createAutoReplyRules({storage:window.localStorage,getOwner:historyKey});
+const detectorSettings = createDetectorSettings({state,getConnection:()=>connection,exclusive,syncClock:()=>syncRadioClock(true)});
 let autoReplyPending = false;
 const monitoring = createMonitoring({state,getConnection:()=>connection,exclusive,hex,Constants,addMessage,persistHistory,renderMessages,toast,readRepeaterClock:(contact,sync)=>repeaterTools.monitoringClock(contact,sync),onChange:()=>renderHome()});
 const contactsTools = createContactsTools({state, getConnection: () => connection, exclusive, toast, hex, refreshContacts, selectTarget, showView, addMessage, Constants, favorites, unreadCountsByConversation});
@@ -492,6 +494,7 @@ function loadHistoryForNode() {
   const merged = [...readHistory(key), ...readHistory(pendingHistoryKey()), ...state.messages];
   const seen = new Set();
   state.messages = merged.filter((item) => !seen.has(item.id) && seen.add(item.id)).slice(-MAX_HISTORY_MESSAGES);
+  for (const message of state.messages) recoverDetectorConversation(message);
   if (persistHistory() && !unreadableHistoryKeys.has(pendingHistoryKey())) {
     try { localStorage.removeItem(pendingHistoryKey()); } catch { /* Keep the pending copy if removal fails. */ }
   }
@@ -682,10 +685,21 @@ function targetInfo(key) {
   return contact ? { key, name: conversationLabel(key, contact.advName || "Unnamed contact"), subtitle: `Direct · ${hex(contact.publicKey, 4)}`, avatar: initials(contact.advName), contact } : null;
 }
 
-function targetForContactPrefix(prefix) {
+function recoverDetectorConversation(message) {
+  if (message.direction !== "in" || message.authorPrefix || !message.key.startsWith("room:")) return;
+  if (/^(?:BLE|Motion) detected \| (?:\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC|Time unavailable)(?: \||$)/.test(message.text)) {
+    message.key = `dm:${message.key.slice("room:".length)}`;
+  }
+}
+
+function contactMessageKey(contact, authorPrefix) {
+  return contact.type === 3 && authorPrefix ? `room:${hex(contact.publicKey)}` : contactKey(contact);
+}
+
+function targetForContactPrefix(prefix, authorPrefix) {
   const matches = state.contacts.filter((item) => prefix.every((byte, index) => item.publicKey[index] === byte));
   const contact = matches.length === 1 ? matches[0] : null;
-  return contact ? (contact.type === 3 ? `room:${hex(contact.publicKey)}` : contactKey(contact)) : `dm-prefix:${hex(prefix)}`;
+  return contact ? contactMessageKey(contact, authorPrefix) : `dm-prefix:${hex(prefix)}`;
 }
 
 function messageTabFor(key) {
@@ -762,7 +776,7 @@ function ingestWaiting(item) {
     txActivity.received();
     if (secureComs.ingest(message)) return;
     if (repeaterTools.handleMessage(message)) return;
-    const key = targetForContactPrefix(message.pubKeyPrefix);
+    const key = targetForContactPrefix(message.pubKeyPrefix, message.authorPrefix);
     const added = addMessage({ id: messageId("dm", hex(message.pubKeyPrefix), message.senderTimestamp, message.authorPrefix ? `${hex(message.authorPrefix)}:${message.text}` : message.text), key, text: message.text, authorPrefix: message.authorPrefix ? hex(message.authorPrefix) : undefined, timestamp: message.senderTimestamp, direction: "in", status: "received", unread: true, snr: message.snr, pathLen: message.pathLen });
     if (added && key.startsWith("room:")) roomTools.noteMessage(key);
     if (added) considerAutoReply(added);
@@ -815,7 +829,7 @@ async function refreshContacts() {
     const matches = state.contacts.filter((item) => hex(item.publicKey).startsWith(prefix));
     if (matches.length === 1) {
       const contact = matches[0];
-      const key = contact.type === 3 ? `room:${hex(contact.publicKey)}` : contactKey(contact);
+      const key = contactMessageKey(contact, message.authorPrefix);
       if (state.selected === message.key) {
         state.selected = key;
         messageTab = messageTabFor(key);
@@ -927,14 +941,14 @@ async function setNetwork(fields) {
 // the PC clock. A stale RTC makes the room reject requests as replayed after
 // a chat message. MeshCore only permits setting its clock forwards.
 let radioClockCorrection = "";
-async function syncRadioClock() {
+async function syncRadioClock(force = false) {
   const clock = await connection.getDeviceTime();
   const radioTime = Number(clock?.epochSecs);
   const pcTime = Math.floor(Date.now() / 1000);
   if (!Number.isInteger(radioTime) || radioTime < 0 || pcTime < 1577836800 || pcTime > 0xffffffff) throw Error("Could not verify the radio clock.");
   if (radioTime > pcTime + 60) { text("radio-clock-status", "Radio clock is ahead of the PC clock; check the PC's date and time."); throw Error("Radio clock is ahead of the PC clock; check the PC's date and time."); }
-  if (radioTime < pcTime - 2) {
-    await connection.setDeviceTime(pcTime);
+  if (radioTime < pcTime - 2 || force) {
+    await connection.setDeviceTime(Math.max(pcTime,radioTime));
     radioClockCorrection = ` Radio clock was updated from ${new Date(radioTime * 1000).toLocaleString()}.`;
   }
   text("radio-clock-status", `Radio clock is in sync with the PC.${radioClockCorrection}`);
@@ -1165,7 +1179,7 @@ function renderMessages() {
   }
   const targets = messageTab === "rooms" ? roomTools.targets() : messageTab === "channels"
     ? state.channels.map(channelConversation)
-    : state.contacts.filter(contact => contact.type === 1 && (state.selected === contactKey(contact) || messagesByKey.has(contactKey(contact)))).map(contact => ({ key: contactKey(contact), name: conversationLabel(contactKey(contact), contact.advName || "Unnamed contact"), subtitle: "Direct", avatar: initials(contact.advName) }));
+    : state.contacts.filter(contact => messagesByKey.has(contactKey(contact)) || (contact.type === 1 && state.selected === contactKey(contact))).map(contact => ({ key: contactKey(contact), name: conversationLabel(contactKey(contact), contact.advName || "Unnamed contact"), subtitle: "Direct", avatar: initials(contact.advName) }));
   // Retain access to unread history when a contact, room or channel is absent from the radio.
   const knownKeys = new Set(targets.map(target => target.key));
   for (const key of new Set([...unreadCounts.keys(), state.selected])) {
@@ -1412,6 +1426,7 @@ function selectTarget(key) {
 }
 
 function renderRadio() {
+  detectorSettings.update();
   const self = state.self;
   const radio = state.radio;
   const packets = state.packets;

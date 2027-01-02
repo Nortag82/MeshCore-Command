@@ -26,7 +26,7 @@ test('muted channels and contacts retain messages without alerts, including befo
     incomingNotificationsReady:false,pendingIncomingMessages:[],
     connection:{syncNextMessage:async()=>{queueReads++; return radioQueue.shift();}}};
   vm.createContext(context);
-  vm.runInContext(section('function matchesMutedChannel(', 'function initials(')+section('function targetForContactPrefix(', 'function normalizeTargets(')+section('function roomAuthor(', 'function refreshNearbyFromContacts(')+section('async function syncMessages(', 'async function refreshStats('), context);
+  vm.runInContext(section('function matchesMutedChannel(', 'function initials(')+section('function recoverDetectorConversation(', 'function normalizeTargets(')+section('function roomAuthor(', 'function refreshNearbyFromContacts(')+section('async function syncMessages(', 'async function refreshStats('), context);
   const channel=(idx,text)=>({channelMessage:{channelIdx:idx,text,senderTimestamp:1}});
   const direct=text=>({contactMessage:{pubKeyPrefix:new Uint8Array([10,11]),text,senderTimestamp:2}});
   radioQueue.push(channel(1,'muted'));
@@ -86,4 +86,23 @@ test('muted channels and contacts retain messages without alerts, including befo
   assert.deepEqual(context.state.messages.at(-1).repeaterPath,['ab']);
   assert.equal(alerts.length,3);
   assert.equal(board.length,3);
+
+  const formerRoom = {type:3, publicKey:new Uint8Array([12,13]), advName:'Former room'};
+  context.state.contacts.push(formerRoom);
+  const alertText = 'BLE detected | 2026-12-31 17:15:57 UTC | 00:11:22:33:44:55 public -51 dBm';
+  const received = {pubKeyPrefix:formerRoom.publicKey, text:alertText, senderTimestamp:3, pathLen:255};
+  context.ingestWaiting({contactMessage:received});
+  assert.equal(context.state.messages.at(-1).key,'dm:0c0d');
+  assert.equal(alerts.at(-1).title,'MeshCore · Direct message');
+
+  context.ingestWaiting({contactMessage:{...received, text:'A room post',authorPrefix:new Uint8Array([1,2,3,4])}});
+  const roomPost=context.state.messages.at(-1);
+  assert.equal(roomPost.key,'room:0c0d');
+  context.recoverDetectorConversation(roomPost);
+  assert.equal(roomPost.key,'room:0c0d');
+
+  const oldAlert={key:'room:0c0d',direction:'in',text:alertText,unread:true};
+  context.recoverDetectorConversation(oldAlert);
+  assert.equal(oldAlert.key,'dm:0c0d');
+  assert.equal(oldAlert.unread,true);
 });

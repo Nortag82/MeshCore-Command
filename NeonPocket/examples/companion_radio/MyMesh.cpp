@@ -1,4 +1,5 @@
 #include "MyMesh.h"
+#include "Detector.h"
 
 #include <Arduino.h> // needed for PlatformIO
 #include <Mesh.h>
@@ -1178,6 +1179,49 @@ void MyMesh::startInterface(BaseSerialInterface &serial) {
 }
 
 void MyMesh::handleCmdFrame(size_t len) {
+#ifdef MCC_DETECTOR
+  // MeshCore Command detector extension. Get: 70. Test: 70 FF. Set: 70, flags, u16 seconds, contact key.
+  if (len && cmd_frame[0] == 0x70) {
+    if (len == 2 && cmd_frame[1] == 0xff) detector::testScan();
+    else if (len != 1) {
+      if (len != 36 || (cmd_frame[1] & ~7)) { writeErrFrame(ERR_CODE_ILLEGAL_ARG); return; }
+      const uint32_t interval = cmd_frame[2] | (uint32_t(cmd_frame[3]) << 8);
+      auto* contact = lookupContactByPubKey(cmd_frame + 4,PUB_KEY_SIZE);
+      if (interval < 30 || interval > 3600 || ((cmd_frame[1] & 3) && (!contact || contact->type != ADV_TYPE_CHAT))) {
+        writeErrFrame(ERR_CODE_ILLEGAL_ARG);
+        return;
+      }
+      const auto previousFlags = _prefs.detector_flags;
+      const auto previousInterval = _prefs.detector_interval;
+      uint8_t previousKey[PUB_KEY_SIZE];
+      memcpy(previousKey,_prefs.detector_recipient,PUB_KEY_SIZE);
+      _prefs.detector_flags = cmd_frame[1];
+      _prefs.detector_interval = interval;
+      memcpy(_prefs.detector_recipient,cmd_frame + 4,PUB_KEY_SIZE);
+      if (!_store->savePrefs(_prefs)) {
+        _prefs.detector_flags = previousFlags;
+        _prefs.detector_interval = previousInterval;
+        memcpy(_prefs.detector_recipient,previousKey,PUB_KEY_SIZE);
+        writeErrFrame(ERR_CODE_FILE_IO_ERROR);
+        return;
+      }
+    }
+    out_frame[0] = 0x70;
+    out_frame[1] = _prefs.detector_flags;
+    out_frame[2] = _prefs.detector_interval;
+    out_frame[3] = _prefs.detector_interval >> 8;
+    memcpy(out_frame + 4,_prefs.detector_recipient,PUB_KEY_SIZE);
+    out_frame[36] = MCC_PIR_PIN;
+    out_frame[37] = detector::clockReady();
+    const uint32_t observed = detector::observedCount(), sent = detector::alertCount();
+    for (uint8_t i = 0; i < 4; ++i) {
+      out_frame[38+i] = observed >> (i*8);
+      out_frame[42+i] = sent >> (i*8);
+    }
+    _serial->writeFrame(out_frame,46);
+    return;
+  }
+#endif
   if (cmd_frame[0] == CMD_DEVICE_QUERY && len >= 2) { // sent when app establishes connection
     app_target_ver = cmd_frame[1];                    // which version of protocol does app understand
 
@@ -1440,6 +1484,9 @@ void MyMesh::handleCmdFrame(size_t len) {
     uint32_t curr = getRTCClock()->getCurrentTime();
     if (secs >= curr) {
       getRTCClock()->setCurrentTime(secs);
+#ifdef MCC_DETECTOR
+      if (secs >= 1735689600u) detector::setClockReady();
+#endif
       writeOKFrame();
     } else {
       writeErrFrame(ERR_CODE_ILLEGAL_ARG);
@@ -2563,6 +2610,9 @@ void MyMesh::checkSerialInterface() {
 
 void MyMesh::loop() {
   BaseChatMesh::loop();
+#ifdef MCC_DETECTOR
+  if (!_cli_rescue) detector::loop(*this);
+#endif
 
   if (_cli_rescue) {
     checkCLIRescueCmd();
@@ -2583,6 +2633,20 @@ void MyMesh::loop() {
   ultimate_service.setQueueDepth((uint8_t)_mgr->getOutboundTotal());
 #endif
 }
+
+#ifdef MCC_DETECTOR
+bool MyMesh::sendDetectorAlert(const char* text) {
+  const auto* contact = lookupContactByPubKey(_prefs.detector_recipient,PUB_KEY_SIZE);
+  if (!contact || contact->type != ADV_TYPE_CHAT || _mgr->getOutboundTotal() >= 4) return false;
+  auto target = *contact;
+  if (_prefs.detector_flags & detector::direct) target.out_path_len = 0;
+  else if ((target.out_path_len & 63) == 0) target.out_path_len = OUT_PATH_UNKNOWN;
+  uint32_t ack = 0, timeout = 0;
+  const int queued = _mgr->getOutboundTotal();
+  const int result = sendMessage(target,getRTCClock()->getCurrentTimeUnique(),0,text,ack,timeout);
+  return result != MSG_SEND_FAILED && _mgr->getOutboundTotal() > queued;
+}
+#endif
 
 #ifdef NEONPOCKET_RCC6_UI_EXTENSIONS
 bool MyMesh::sendQuickReplyToLatest(const char* text) {

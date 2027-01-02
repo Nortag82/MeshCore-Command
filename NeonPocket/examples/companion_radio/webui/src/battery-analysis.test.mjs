@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {dailyRecovery,dailyUsage,morningTrend,voltageGapLimit,voltageSummary} from './battery-analysis.js';
+import {batteryVoltageWarning,dailyRecovery,dailyUsage,morningTrend,voltageGapLimit,voltageSummary} from './battery-analysis.js';
 import {appendPowerReading,integratePower,powerChannel,powerHistory} from './battery-power.js';
 import {DAY,HOUR,daylightDays,daylightIntervals,repeaterCalendar} from './repeater-daylight.js';
 import {decodeTelemetry} from './telemetry.js';
@@ -8,6 +8,17 @@ import {pruneVoltageHistory,voltageTracePaths} from './voltage-history.js';
 
 const now = Date.UTC(2026, 5, 20, 15);
 const available = [[now - 7 * DAY,3.84],[now - DAY - HOUR,3.73],[now,3.69]];
+
+test('battery warnings distinguish low, critical and stale readings', () => {
+  assert.equal(batteryVoltageWarning(null,now,now),null);
+  assert.equal(batteryVoltageWarning(12.4,now,now),null);
+  assert.equal(batteryVoltageWarning(3.51,now,now),null);
+  assert.deepEqual(batteryVoltageWarning(3.50,now,now),{critical:false,stale:false});
+  assert.deepEqual(batteryVoltageWarning(3.31,now,now),{critical:false,stale:false});
+  assert.deepEqual(batteryVoltageWarning(3.30,now,now),{critical:true,stale:false});
+  assert.deepEqual(batteryVoltageWarning(3.18,now-DAY,now),{critical:true,stale:true});
+  assert.equal(batteryVoltageWarning(3.18,now+1,now),null);
+});
 
 test('changing to 30-minute polling keeps older readings joined by dashed segments', () => {
   const points = [0, 6 * HOUR, 9 * HOUR, 9.5 * HOUR].map((time, x) => ({time, x, y: 3 - x}));

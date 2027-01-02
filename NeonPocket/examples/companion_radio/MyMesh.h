@@ -101,6 +101,9 @@ public:
   void loop();
   void handleCmdFrame(size_t len);
   bool advert(bool flood = false);
+#ifdef MCC_DETECTOR
+  bool sendDetectorAlert(const char* text);
+#endif
 #ifdef NEONPOCKET_UI
   bool isAdvertPending() const { return _ui_advert_packet != nullptr; }
 #endif

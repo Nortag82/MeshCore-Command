@@ -8,6 +8,12 @@ export function voltageGapLimit(intervalMinutes) {
   return Math.max(HOUR, (intervalMinutes * 2 + 5) * 60000);
 }
 
+export function batteryVoltageWarning(voltage, time, now = Date.now()) {
+  if (!Number.isFinite(voltage) || voltage < 2.5 || voltage > 3.5 ||
+      !Number.isFinite(time) || time <= 0 || time > now) return null;
+  return {critical:voltage <= 3.3, stale:now - time >= STALE_AFTER};
+}
+
 function matchingReading(samples, target) {
   let match = null;
   for (const sample of samples) {

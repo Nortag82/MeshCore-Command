@@ -68,7 +68,11 @@ internal static class Program
         }
         if (args.Contains("--verify-firmware"))
         {
-            try { foreach (string target in FirmwareCatalog.SupportedTargets) _ = FirmwareCatalog.Verify(Path.Combine(AppContext.BaseDirectory, "firmware"), target); }
+            try {
+                string firmware = Path.Combine(AppContext.BaseDirectory, "firmware");
+                foreach (string target in FirmwareCatalog.SupportedTargets) _ = FirmwareCatalog.Verify(firmware, target);
+                _ = FirmwareCatalog.ReadDetectorUf2(firmware);
+            }
             catch (Exception error) { Console.Error.WriteLine("Firmware verification failed: " + error.GetType().Name); Environment.ExitCode = 1; }
             return;
         }

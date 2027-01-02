@@ -327,6 +327,7 @@ export function createVoltageViewer({save, getLocation, getInterval}) {
   return {
     open(entry,name) {
       active = {entry,name};
+      range.value = '7';
       const settings = profile(entry,name);
       form.reset();
       for (const key of [...numberFields,'daylight','dayStart','dayEnd','timeZone']) form.elements[key].value=settings[key]??'';

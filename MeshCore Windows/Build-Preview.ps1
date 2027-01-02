@@ -7,10 +7,13 @@ $firmwareRoot = if ($env:MCC_FIRMWARE_DIR) { [IO.Path]::GetFullPath($env:MCC_FIR
 if (-not (Test-Path -LiteralPath (Join-Path $firmwareRoot 'manifest.json'))) {
     throw 'Firmware is not staged. Provide the complete staged image directory in MeshCore Windows/firmware or set MCC_FIRMWARE_DIR.'
 }
-foreach ($target in @('v3-headless','v3-oled','v4-auto','v4-tft','tracker-headless','tracker-screen','r8-headless','r8-oled','tbeam-oled')) {
+foreach ($target in @('v3-headless','v3-oled','v4-auto','v4-tft','tracker-headless','tracker-screen','r8-headless','r8-oled','tbeam-oled','v3-detector')) {
     foreach ($part in @('bootloader.bin','partitions.bin','boot_app0.bin','firmware.bin')) {
         if (-not (Test-Path -LiteralPath (Join-Path (Join-Path $firmwareRoot $target) $part))) { throw "Firmware is incomplete: $target/$part is missing." }
     }
+}
+if (-not (Test-Path -LiteralPath (Join-Path $firmwareRoot 't114-detector/firmware.uf2'))) {
+    throw 'Firmware is incomplete: t114-detector/firmware.uf2 is missing.'
 }
 Push-Location $root
 try {

@@ -53,7 +53,7 @@ There are tradeoffs. Packet routing information and traffic patterns remain obse
 
 ## Download for Windows
 
-Download the [version 2.0.125 Windows installer](https://github.com/Nortag82/MeshCore-Command/releases/tag/v2.0.125) or update from **Settings** in the native app. The legacy Python updater can offer the [2.0.43 migration release](https://github.com/Nortag82/MeshCore-Command/releases/tag/v2.0.43). Back up important data first and see the [Windows quick start](docs/NATIVE-TEST-QUICKSTART.md) and [upgrade notes](MeshCore%20Windows/LEGACY-UPGRADE.md). The Python and native apps keep separate profiles. Setup creates MeshCore Command shortcuts on the desktop and in the Start menu. It checks for WebView2 and offers to install it from Microsoft if needed. The installer and bundled firmware are unsigned. Use the exact board option and back up radio data before flashing.
+Download the [version 2.0.129 Windows installer](https://github.com/Nortag82/MeshCore-Command/releases/tag/v2.0.129) or update from **Settings** in the native app. The legacy Python updater can offer the [2.0.43 migration release](https://github.com/Nortag82/MeshCore-Command/releases/tag/v2.0.43). Back up important data first and see the [Windows quick start](docs/NATIVE-TEST-QUICKSTART.md) and [upgrade notes](MeshCore%20Windows/LEGACY-UPGRADE.md). The Python and native apps keep separate profiles. Setup creates MeshCore Command shortcuts on the desktop and in the Start menu. It checks for WebView2 and offers to install it from Microsoft if needed. The installer and bundled firmware are unsigned. Use the exact board option and back up radio data before flashing.
 
 Windows 2.0.100 adds **View path** for received channel messages with captured repeater IDs, keeps channel mutes in effect after a rename, and restores HFLink waterfall visibility and the **Hide heartbeats** filter after restart.
 
@@ -113,8 +113,11 @@ In **Terrain tools**, enter a height above sea level to highlight terrain above 
 
 ![Terrain tools showing the elevation finder](docs/images/native/terrain-tools.png)
 
+### BLE and motion detector
+Flash a Heltec V3 or Mesh Node T114 with the experimental detector firmware to send timestamped Bluetooth LE sightings and wired motion alerts as MeshCore direct messages. Configure the recipient and choose zero-hop or mesh routing under **Radio**. [Detector setup and wiring](docs/BLE-MOTION-DETECTOR.md)
+
 ### Monitoring
-Schedule checks and review a compact table of monitored contacts and repeaters. Rows are sorted by last contact and turn red after 13 hours. The voltage column includes a single-cell battery estimate where available and a signed 24-hour change with a direction arrow. Click a line graph to open **Battery & Solar** for voltage history, daylight and morning recovery, daily usage estimates, and measured power from mapped telemetry sensors.
+Schedule checks and review a compact table of monitored contacts and repeaters. Rows are sorted by last contact and turn red after 13 hours. The voltage column includes a single-cell battery estimate where available and a signed 24-hour change with a direction arrow. The voltage column flags low voltage and shutdown risk from the latest telemetry. Click a seven-day graph to open **Battery & Solar** for voltage history, daylight and morning recovery, daily usage estimates, and measured power from mapped telemetry sensors.
 
 ![Monitoring page with example repeater telemetry and voltage history](docs/images/native/monitoring.png)
 

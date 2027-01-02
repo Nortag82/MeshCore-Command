@@ -285,6 +285,8 @@ main { grid-column: 2; width: min(100%, 1320px); margin: 0 auto; padding: 24px c
 .auto-reply-dialog textarea { width: 100%; resize: vertical; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: #0d1117; }
 .auto-reply-sample { display: grid; gap: 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); }
 .auto-reply-sample output { overflow-wrap: anywhere; white-space: pre-wrap; }
+.detector-launch { margin-bottom: 10px; }
+#detector-form select { min-height: 42px; padding: 0 10px; background: #0d1117; border: 1px solid var(--line); border-radius: 10px; }
 .dialog-head { display: flex; align-items: start; justify-content: space-between; gap: 16px; }.dialog-head h2 { margin: 5px 0 0; font-size: 27px; letter-spacing: -.04em; }
 .dialog-close { width: 44px; height: 44px; flex: 0 0 auto; border-radius: 14px; color: var(--muted); background: #191f27; font-size: 25px; line-height: 1; }
 .network-current { margin: 21px 0; padding: 14px; display: flex; align-items: center; gap: 11px; border: 1px solid var(--line); border-radius: 14px; background: #0d1117; }.network-current div { min-width: 0; display: grid; gap: 3px; }.network-current small { color: var(--muted); font-size: 10px; letter-spacing: .1em; }.network-current strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
@@ -581,17 +583,17 @@ body{font-size:13px}
 .secure-compose-row small[data-over-limit='true'] { color: #ff9292; font-weight: 600; }
 
 
-.monitor-nodes { display: block; overflow: auto; border-radius: 12px; }
+.monitor-nodes { display: block; overflow: auto; border-radius: 12px; container-type: inline-size; }
 .monitor-table { width: 100%; border-spacing: 0; background: #10171d; text-align: left; font-size: 13px; }
 .monitor-table thead th { position: sticky; top: 0; z-index: 1; background: #17232c; color: #b7cbd9; }
 .monitor-table th, .monitor-table td { padding: 7px 12px; border-bottom: 1px solid #25323a; }
 .monitor-table td { white-space: nowrap; }
-.monitor-table-identity { width: 27%; min-width: 130px; overflow-wrap: anywhere; }
+.monitor-table-identity { width: 21%; min-width: 130px; overflow-wrap: anywhere; }
 .monitor-table .monitor-subtitle { display: block; margin-top: 2px; }
 .monitor-table tbody > tr:not(.monitor-detail-row):hover { background: #14222a; }
 .monitor-table td > .secondary-button { min-height: 30px; padding: 4px 10px; }
-.monitor-table .monitor-sparkline { display: block; width: clamp(90px, 9vw, 160px); min-height: 31px; padding: 2px 6px; border: 1px solid #314957; border-radius: 5px; color: #b6d4e2; }
-.monitor-table .monitor-sparkline svg { display: block; width: 100%; height: 25px; }
+.monitor-table .monitor-sparkline { display: block; width: clamp(90px, 37cqw, 480px); min-height: 31px; padding: 2px 6px; border: 1px solid #314957; border-radius: 5px; color: #b6d4e2; }
+.monitor-table .monitor-sparkline svg { display: block; width: 100%; height: clamp(25px, 5.8cqw, 75px); }
 .monitor-sparkline .monitor-voltage-line { fill: none; stroke-linecap: round; stroke-width: 2; }
 .monitor-table .monitor-detail-row > td { padding: 0; white-space: normal; background: #111b22; }
 .monitor-table tbody > tr.monitor-stale, .monitor-table tbody > tr.monitor-stale:hover { background: #321b23; }
@@ -601,6 +603,10 @@ body{font-size:13px}
 .monitor-arrow-glyph { font-size: 16px; line-height: 1; }
 .monitor-voltage-arrow.up { color: #66eca0; }
 .monitor-voltage-arrow.down { color: #ff8992; }
+.monitor-battery-warning { display: table; margin-top: 4px; padding: 2px 6px; border-radius: 4px; font-weight: 700; }
+.monitor-battery-warning.low { background: #342819; color: #ffd18b; }
+.monitor-battery-warning.critical { background: #491f2a; color: #ffadb5; }
+.monitor-battery-warning.stale { background: #26333b; color: #c4d2dc; }
 
 
 /* The history pane scrolls while the column headings stay visible. */

@@ -284,6 +284,7 @@ SOFTWARE.
 </section>
 
       <section class="screen" data-screen="radio">
+        <div class="action-buttons detector-launch"><button type="button" class="secondary-button" id="detector-settings-open" disabled>BLE &amp; motion detector…</button></div>
         <div class="radio-grid">
           <article class="card signal-card">
             <div class="card-head"><div><p class="eyebrow">SIGNAL HEALTH</p><h3>Live RF</h3></div><span class="live-pill">LIVE</span></div>
@@ -474,6 +475,27 @@ SOFTWARE.
         <button class="secondary-button" id="contact-link-close" type="button">Close</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog class="network-dialog auto-reply-dialog" id="detector-settings" aria-labelledby="detector-title">
+    <h2 id="detector-title">BLE &amp; motion detector</h2>
+    <p id="detector-status" role="status"></p>
+    <form id="detector-form" hidden>
+      <label for="detector-recipient">Send alerts to</label>
+      <select id="detector-recipient"></select>
+      <label class="auto-reply-check"><input type="checkbox" id="detector-ble"> Report nearby BLE advertisements</label>
+      <label class="auto-reply-check"><input type="checkbox" id="detector-motion"> Report motion from the wired PIR sensor</label>
+      <label for="detector-route">Alert routing</label>
+      <select id="detector-route"><option value="mesh">Mesh · repeaters allowed</option><option value="direct">Direct · zero repeater hops</option></select>
+      <label for="detector-interval">Minimum seconds between alerts of the same type</label>
+      <input type="number" id="detector-interval" min="30" max="3600" step="1" value="60" required>
+      <div class="action-buttons"><button class="primary-button" type="submit">Save on radio</button>
+      <button class="secondary-button" type="button" id="detector-sync-clock">Sync UTC clock</button>
+      <button class="secondary-button" type="button" id="detector-test-ble">Test BLE scan</button>
+      <button class="secondary-button" type="button" id="detector-refresh">Refresh status</button></div>
+    </form>
+    <p id="detector-stats" class="quiet"></p>
+    <button class="secondary-button" type="button" id="detector-close">Close</button>
   </dialog>
 
   <dialog class="network-dialog auto-reply-dialog" id="auto-reply-dialog" aria-labelledby="auto-reply-title">
